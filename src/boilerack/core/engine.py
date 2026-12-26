@@ -419,7 +419,7 @@ class TransactionalCore:
             # propagates. Make it visible without changing the verdict.
             logger.warning(
                 "best-effort terminal publication failed, verdict kept "
-                "request_id=%s role=%s exc=%s",
+                "request_id=%.80r role=%.80r exc=%s",
                 ack.request_id,
                 role,
                 type(exc).__name__,

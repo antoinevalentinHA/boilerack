@@ -62,7 +62,7 @@ def _horloge() -> VirtualClock:
 
 
 CONFIG = VclientConfig(
-    executable="vclient", host="demon.test", port=4242, write_timeout_s=5.0
+    executable="vclient", host="demon.test", port=4242, write_timeout_s=4.0
 )
 
 
@@ -190,7 +190,7 @@ def test_la_ligne_d_invocation_est_celle_caracterisee() -> None:
     assert args == [
         "vclient", "-J", "-h", "demon.test", "-p", "4242", "-c", "setNiveauM1 2",
     ]
-    assert timeout == 5.0
+    assert timeout == 4.0  # not `read_timeout_s`, which is 5.0
 
 
 # ---------------------------------------------------------------------------

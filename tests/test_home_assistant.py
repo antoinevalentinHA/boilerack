@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from boilerack import runtime
 from boilerack.config import ConfigurationError, load_config
 from boilerack.connection_state import ConnectionState
 from boilerack.home_assistant import HomeAssistantConfig, build_discovery_messages
@@ -169,3 +170,65 @@ def test_prefixes_that_look_alike_remain_two_devices() -> None:
         for prefix in ("boiler/1", "boiler_1", "chaudière", "chaudi_re")
     ]
     assert len(set.union(*topics)) == sum(len(t) for t in topics)
+
+
+# -- the assembled bridge ------------------------------------------------------
+
+
+def _assembled_publications(tmp_path: Path, extra: str) -> list[tuple[str, bytes]]:
+    """Everything published at startup by a bridge built from a file."""
+    path = tmp_path / "c.toml"
+    path.write_text(MINIMAL + '[read_surface]\nprefix = "house/boiler"\n' + extra, "utf-8")
+    with pytest.MonkeyPatch.context() as patch:
+        mqtt = FakeMqttClient()
+        patch.setattr(runtime, "PahoMqttClient", lambda config: mqtt)
+        assembled = runtime.build_runtime(load_config(path), runtime.NeverStop())
+        assembled.publisher.start()
+    published = [h.publication for h in mqtt.publications]
+    return [(p.topic, p.payload) for p in published if p.topic.startswith("homeassistant/")]
+
+
+def test_the_assembled_bridge_announces_only_when_asked(tmp_path: Path) -> None:
+    assert _assembled_publications(tmp_path, "") == []
+    announced = _assembled_publications(tmp_path, "[home_assistant]\ndiscovery = true\n")
+    assert announced == list(
+        build_discovery_messages(ENABLED, "house/boiler", V1_MEASUREMENTS)
+    )
+
+
+NAMES = {
+    "outdoor_temperature": "Outdoor temperature",
+    "supply_temperature": "Supply temperature",
+    "dhw_temperature": "Hot water temperature",
+    "dhw_setpoint": "Hot water setpoint",
+    "heating_setpoint": "Heating setpoint",
+    "heating_reduced_reference": "Reduced heating setpoint",
+    "heating_curve_slope": "Heating curve slope",
+    "heating_curve_shift": "Heating curve shift",
+    "burner_modulation": "Burner modulation",
+    "burner_state": "Burner",
+    "bridge_online": "Bridge",
+    "read_chain": "Read chain",
+}
+
+
+def test_what_each_entity_says() -> None:
+    entities = {topic.split("/")[-2]: body for topic, body in _payloads().items()}
+    assert len({body["unique_id"] for body in entities.values()}) == len(entities) == 12
+    assert {key: body["name"] for key, body in entities.items()} == NAMES
+    for key, body in entities.items():
+        if key != "bridge_online":
+            assert body["availability_topic"] == "boiler/bridge/online"
+            assert body["payload_available"] == "online"
+            assert body["payload_not_available"] == "offline"
+
+    bridge = entities["bridge_online"]
+    assert "availability_topic" not in bridge
+    assert (bridge["payload_on"], bridge["payload_off"]) == ("online", "offline")
+
+    burner = entities["burner_state"]
+    assert burner["value_template"] == "{{ 'ON' if value | float(0) > 0 else 'OFF' }}"
+
+    chain = entities["read_chain"]
+    assert chain["value_template"] == "{{ value_json.chain.status }}"
+    assert chain["options"] == ["ok", "degraded", "unavailable"]

@@ -1896,6 +1896,8 @@ def test_resultat_logique_ne_connait_que_deux_valeurs() -> None:
     assert logical_result(None) == CODE_NORMAL_STOP
     assert logical_result(signal.SIGTERM) == CODE_NORMAL_STOP
     assert logical_result(signal.SIGINT) == CODE_INTERRUPTED
+    # Literal: the systemd unit relies on it (`RestartPreventExitStatus=2 130`).
+    assert CODE_INTERRUPTED == 130
 
 
 # ---------------------------------------------------------------------------
