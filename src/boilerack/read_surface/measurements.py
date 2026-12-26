@@ -186,11 +186,11 @@ def check_snapshot_period(
     """
     if not specs:
         return
-    plus_petit = min(spec.fresh_max_s for spec in specs)
-    if snapshot_period_s > plus_petit:
+    smallest = min(spec.fresh_max_s for spec in specs)
+    if snapshot_period_s > smallest:
         raise ValueError(
             f"snapshot_period_s ({snapshot_period_s}) doit etre inferieur ou "
-            f"egal au plus petit fresh_max_s de la surface ({plus_petit})"
+            f"egal au plus petit fresh_max_s de la surface ({smallest})"
         )
 
 
@@ -200,7 +200,7 @@ def _v1() -> tuple[MeasurementSpec, ...]:
     `fresh_max_s` passe par `default_fresh_max` plutot que par une constante
     ecrite a la main : la regle `3 × P` reste visible dans la declaration.
     """
-    brut = (
+    rows = (
         ("outdoor_temperature", "getTempA", "telemetry/temperatures/outdoor", 30),
         ("supply_temperature", "getTempKist", "telemetry/temperatures/supply", 30),
         ("dhw_temperature", "getTempWWist", "telemetry/temperatures/dhw", 30),
@@ -231,14 +231,14 @@ def _v1() -> tuple[MeasurementSpec, ...]:
     )
     specs = tuple(
         MeasurementSpec(
-            role=entree[0],
-            read=entree[1],
-            suffix=entree[2],
-            period_s=entree[3],
-            fresh_max_s=default_fresh_max(entree[3]),
-            projection=entree[4] if len(entree) > 4 else Projection.IDENTITY,
+            role=entry[0],
+            read=entry[1],
+            suffix=entry[2],
+            period_s=entry[3],
+            fresh_max_s=default_fresh_max(entry[3]),
+            projection=entry[4] if len(entry) > 4 else Projection.IDENTITY,
         )
-        for entree in brut
+        for entry in rows
     )
     _check_collection(specs)
     return specs

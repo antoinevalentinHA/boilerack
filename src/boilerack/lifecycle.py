@@ -55,38 +55,38 @@ from boilerack.runtime import Runtime, RuntimeConfig, build_runtime
 from boilerack.transport.mqtt import PresenceMqttClient
 
 __all__ = [
-    "SIGNALS_SURVEILLES",
-    "CODE_ARRET_NORMAL",
-    "CODE_INTERRUPTION",
+    "WATCHED_SIGNALS",
+    "CODE_NORMAL_STOP",
+    "CODE_INTERRUPTED",
     "SignalStop",
     "WakeupClock",
     "Wakeup",
     "SignalScope",
-    "resultat_logique",
+    "logical_result",
     "run_lifecycle",
 ]
 
 #: Les deux seuls signaux que C9 traduit en demande d'arret.
-SIGNALS_SURVEILLES: Final[tuple[signal.Signals, ...]] = (signal.SIGINT, signal.SIGTERM)
+WATCHED_SIGNALS: Final[tuple[signal.Signals, ...]] = (signal.SIGINT, signal.SIGTERM)
 
 #: Resultats logiques. Ce ne sont PAS des codes de sortie de processus : c'est
 #: l'appelant qui decidera d'en faire un. `130` est la convention Unix pour un
 #: arret demande par `SIGINT`.
-CODE_ARRET_NORMAL: Final = 0
-CODE_INTERRUPTION: Final = 130
+CODE_NORMAL_STOP: Final = 0
+CODE_INTERRUPTED: Final = 130
 
 #: Taille de lecture au drainage. Sans importance fonctionnelle : le drainage
 #: boucle jusqu'a epuisement.
-_TAILLE_LECTURE: Final = 4096
+_READ_SIZE: Final = 4096
 
 #: Messages des groupes d'erreurs. Non contractuels : seule importe la
 #: preservation des exceptions d'origine.
-_ENTREE_ET_NETTOYAGE_ECHOUES: Final = "echec de l'entree, puis du nettoyage"
-_CORPS_ET_RESTAURATION_ECHOUES: Final = "echec du corps, puis de la restauration"
-_RESTAURATION_ECHOUEE: Final = "echec de la restauration de la portee de signaux"
+_ENTRY_AND_CLEANUP_FAILED: Final = "echec de l'entree, puis du nettoyage"
+_BODY_AND_RESTORE_FAILED: Final = "echec du corps, puis de la restauration"
+_RESTORE_FAILED: Final = "echec de la restauration de la portee de signaux"
 
 
-def _gestionnaire_vide(numero: int, cadre: object) -> None:
+def _noop_handler(signum: int, frame: object) -> None:
     """Gestionnaire de signal **volontairement vide**.
 
     Il n'arme rien, n'ecrit rien, n'acquiert aucun verrou et n'appelle aucun
@@ -122,13 +122,13 @@ class SignalStop:
     def __init__(
         self,
         receiver: socket.socket,
-        surveilles: Iterable[int] = SIGNALS_SURVEILLES,
+        watched: Iterable[int] = WATCHED_SIGNALS,
     ) -> None:
         self._receiver = receiver
-        self._surveilles = frozenset(int(n) for n in surveilles)
-        self._arme = False
+        self._watched = frozenset(int(n) for n in watched)
+        self._armed = False
         self._cause: signal.Signals | None = None
-        self._ignores: list[int] = []
+        self._ignored: list[int] = []
 
     # -- drainage -------------------------------------------------------------
 
@@ -140,25 +140,25 @@ class SignalStop:
         """
         while True:
             try:
-                octets = self._receiver.recv(_TAILLE_LECTURE)
+                raw_bytes = self._receiver.recv(_READ_SIZE)
             except BlockingIOError:
                 return
             except OSError:
                 # Descripteur ferme ou inutilisable : plus rien a drainer. Ne
                 # jamais faire echouer une interrogation d'etat pour cela.
                 return
-            if not octets:
+            if not raw_bytes:
                 return
-            for octet in octets:
-                self._enregistrer(octet)
+            for byte in raw_bytes:
+                self._store(byte)
 
-    def _enregistrer(self, numero: int) -> None:
-        if numero not in self._surveilles:
-            self._ignores.append(numero)
+    def _store(self, signum: int) -> None:
+        if signum not in self._watched:
+            self._ignored.append(signum)
             return
-        self._arme = True
+        self._armed = True
         if self._cause is None:
-            self._cause = signal.Signals(numero)
+            self._cause = signal.Signals(signum)
 
     # -- interrogation --------------------------------------------------------
 
@@ -175,7 +175,7 @@ class SignalStop:
         superflus s'executeraient, voire une boucle sans fin.
         """
         self.drain()
-        return self._arme
+        return self._armed
 
     @property
     def cause(self) -> signal.Signals | None:
@@ -186,12 +186,12 @@ class SignalStop:
         return self._cause
 
     @property
-    def signaux_ignores(self) -> tuple[int, ...]:
+    def ignored_signals(self) -> tuple[int, ...]:
         """Octets draines ne correspondant a aucun signal surveille.
 
         Exposes pour l'observabilite et les tests ; sans effet sur l'arret.
         """
-        return tuple(self._ignores)
+        return tuple(self._ignored)
 
 
 class WakeupClock:
@@ -225,8 +225,8 @@ class WakeupClock:
     ) -> None:
         self._stop = stop
         self._base: Clock = base if base is not None else SystemClock()
-        self._selecteur = selectors.DefaultSelector()
-        self._selecteur.register(receiver, selectors.EVENT_READ)
+        self._selector = selectors.DefaultSelector()
+        self._selector.register(receiver, selectors.EVENT_READ)
 
     # -- protocole `Clock` ----------------------------------------------------
 
@@ -243,14 +243,14 @@ class WakeupClock:
         l'horloge reelle, l'horloge virtuelle et celle-ci refusent les memes
         entrees.
         """
-        duree = check_duration(seconds, op="sleep()")
-        if self._selecteur.select(timeout=duree):
+        span = check_duration(seconds, op="sleep()")
+        if self._selector.select(timeout=span):
             self._stop.drain()
 
     # -- cycle de vie ---------------------------------------------------------
 
     def close(self) -> None:
-        self._selecteur.close()
+        self._selector.close()
 
 
 @dataclass(frozen=True)
@@ -291,13 +291,13 @@ class SignalScope:
     tuyau interne, pas un port ouvert.
     """
 
-    def __init__(self, surveilles: Sequence[int] = SIGNALS_SURVEILLES) -> None:
-        self._surveilles = tuple(int(n) for n in surveilles)
-        self._emetteur: socket.socket | None = None
-        self._recepteur: socket.socket | None = None
+    def __init__(self, watched: Sequence[int] = WATCHED_SIGNALS) -> None:
+        self._watched = tuple(int(n) for n in watched)
+        self._sender: socket.socket | None = None
+        self._receiver_sock: socket.socket | None = None
         self._clock: WakeupClock | None = None
-        self._anciens_gestionnaires: dict[int, object] = {}
-        self._ancien_fd: int | None = None
+        self._previous_handlers: dict[int, object] = {}
+        self._previous_fd: int | None = None
 
     # -- entree ---------------------------------------------------------------
 
@@ -307,34 +307,34 @@ class SignalScope:
                 "la portee de signaux exige le fil principal : signal.signal et "
                 "signal.set_wakeup_fd n'y fonctionnent pas autrement"
             )
-        emetteur, recepteur = socket.socketpair()
+        sender, receiver_end = socket.socketpair()
         try:
             # `set_wakeup_fd` exige un descripteur non bloquant ; il ne le
             # verifie pas, c'est donc a l'appelant de le garantir. Le recepteur
             # l'est aussi, pour que le drainage ne bloque jamais.
-            emetteur.setblocking(False)
-            recepteur.setblocking(False)
-            self._ancien_fd = signal.set_wakeup_fd(emetteur.fileno())
-            for numero in self._surveilles:
-                self._anciens_gestionnaires[numero] = signal.getsignal(numero)
-                signal.signal(numero, _gestionnaire_vide)
-        except BaseException as entree:
+            sender.setblocking(False)
+            receiver_end.setblocking(False)
+            self._previous_fd = signal.set_wakeup_fd(sender.fileno())
+            for signum in self._watched:
+                self._previous_handlers[signum] = signal.getsignal(signum)
+                signal.signal(signum, _noop_handler)
+        except BaseException as entry:
             # Meme politique que `__exit__`, pour la meme raison : ni l'erreur
             # d'entree ni celle du nettoyage ne doit etre perdue, et l'erreur
             # d'entree reste la premiere. Sans ce groupe, l'erreur de nettoyage
             # deviendrait l'exception principale et l'entree ne survivrait que
             # dans `__context__` — reproduit avant d'etre corrige.
-            self._emetteur, self._recepteur = emetteur, recepteur
+            self._sender, self._receiver_sock = sender, receiver_end
             try:
-                self._restaurer()
-            except Exception as nettoyage:
+                self._restore()
+            except Exception as cleanup:
                 raise BaseExceptionGroup(
-                    _ENTREE_ET_NETTOYAGE_ECHOUES, [entree, nettoyage]
+                    _ENTRY_AND_CLEANUP_FAILED, [entry, cleanup]
                 ) from None
             raise
-        self._emetteur, self._recepteur = emetteur, recepteur
-        stop = SignalStop(recepteur, self._surveilles)
-        self._clock = WakeupClock(stop, recepteur)
+        self._sender, self._receiver_sock = sender, receiver_end
+        stop = SignalStop(receiver_end, self._watched)
+        self._clock = WakeupClock(stop, receiver_end)
         return Wakeup(stop=stop, clock=self._clock)
 
     # -- sortie ---------------------------------------------------------------
@@ -366,55 +366,55 @@ class SignalScope:
         ordinaires, et devient `BaseExceptionGroup` seulement lorsqu'il le faut.
         """
         try:
-            self._restaurer()
-        except Exception as restauration:
+            self._restore()
+        except Exception as restore_error:
             if exc is not None:
                 raise BaseExceptionGroup(
-                    _CORPS_ET_RESTAURATION_ECHOUES, [exc, restauration]
+                    _BODY_AND_RESTORE_FAILED, [exc, restore_error]
                 ) from None
             raise
         return False
 
-    def _restaurer(self) -> None:
+    def _restore(self) -> None:
         """Tente TOUTES les etapes, meme si l'une echoue, puis groupe les echecs."""
-        echecs: list[Exception] = []
+        failures: list[Exception] = []
 
-        for etape in (self._fermer_selecteur, self._retirer_gestionnaires,
-                      self._retirer_descripteur, self._fermer_sockets):
+        for step_name in (self._close_selector, self._remove_handlers,
+                      self._remove_wakeup_fd, self._close_sockets):
             try:
-                etape()
-            except Exception as erreur:  # pragma: no cover - defense en profondeur
-                echecs.append(erreur)
+                step_name()
+            except Exception as error:  # pragma: no cover - defense en profondeur
+                failures.append(error)
 
-        if len(echecs) == 1:
-            raise echecs[0]
-        if echecs:  # pragma: no cover - defense en profondeur
-            raise ExceptionGroup(_RESTAURATION_ECHOUEE, echecs)
+        if len(failures) == 1:
+            raise failures[0]
+        if failures:  # pragma: no cover - defense en profondeur
+            raise ExceptionGroup(_RESTORE_FAILED, failures)
 
-    def _fermer_selecteur(self) -> None:
+    def _close_selector(self) -> None:
         if self._clock is not None:
             self._clock.close()
             self._clock = None
 
-    def _retirer_gestionnaires(self) -> None:
-        while self._anciens_gestionnaires:
-            numero, ancien = self._anciens_gestionnaires.popitem()
-            signal.signal(numero, ancien)  # type: ignore[arg-type]
+    def _remove_handlers(self) -> None:
+        while self._previous_handlers:
+            signum, previous = self._previous_handlers.popitem()
+            signal.signal(signum, previous)  # type: ignore[arg-type]
 
-    def _retirer_descripteur(self) -> None:
-        if self._ancien_fd is not None:
-            ancien, self._ancien_fd = self._ancien_fd, None
-            signal.set_wakeup_fd(ancien)
+    def _remove_wakeup_fd(self) -> None:
+        if self._previous_fd is not None:
+            previous, self._previous_fd = self._previous_fd, None
+            signal.set_wakeup_fd(previous)
 
-    def _fermer_sockets(self) -> None:
-        for nom in ("_emetteur", "_recepteur"):
-            douille: socket.socket | None = getattr(self, nom)
-            if douille is not None:
-                setattr(self, nom, None)
-                douille.close()
+    def _close_sockets(self) -> None:
+        for name in ("_sender", "_receiver_sock"):
+            sock: socket.socket | None = getattr(self, name)
+            if sock is not None:
+                setattr(self, name, None)
+                sock.close()
 
 
-def resultat_logique(cause: signal.Signals | None) -> int:
+def logical_result(cause: signal.Signals | None) -> int:
     """Traduit la cause d'arret en resultat logique.
 
     `SIGINT` rend `130` — convention Unix pour un arret demande par
@@ -422,8 +422,8 @@ def resultat_logique(cause: signal.Signals | None) -> int:
     inventee : une panne ne passe pas par ici, elle remonte en exception.
     """
     if cause == signal.SIGINT:
-        return CODE_INTERRUPTION
-    return CODE_ARRET_NORMAL
+        return CODE_INTERRUPTED
+    return CODE_NORMAL_STOP
 
 
 # `TransactionSurface` N'EST PAS NOMMEE, ET POURQUOI
@@ -433,7 +433,7 @@ def resultat_logique(cause: signal.Signals | None) -> int:
 #     global de `boilerack.transaction_wiring`, qui romprait la barriere
 #     d'imports tardifs decrite ci-dessous. Le type de retour degrade donc en
 #     `Any`, et lui seul : tout ce qui est nommable reste nomme.
-def _composer_transaction(
+def _compose_transaction(
     config: RuntimeConfig,
 ) -> Callable[[PresenceMqttClient, Clock], Any] | None:
     """Rend une fabrique de surface transactionnelle, ou `None` si non autorisee.
@@ -464,7 +464,7 @@ def _composer_transaction(
     if not config.transaction_surface.enabled:
         return None
 
-    def fabriquer(mqtt: PresenceMqttClient, clock: Clock) -> Any:
+    def make(mqtt: PresenceMqttClient, clock: Clock) -> Any:
         # Importe ici, jamais au niveau du module : voir la docstring.
         from boilerack.adapters.process_runner import SubprocessRunner
         from boilerack.adapters.evidence_sink import FileEvidenceSink
@@ -502,15 +502,15 @@ def _composer_transaction(
         return build_transaction_surface(
             mqtt=mqtt,
             clock=clock,
-            config=_config_mqtt_transactionnelle(config),
+            config=_transactional_mqtt_config(config),
             vclient=vclient,
             profile=build_production_profile(),
         )
 
-    return fabriquer
+    return make
 
 
-def _config_mqtt_transactionnelle(config: RuntimeConfig) -> MqttConfig:
+def _transactional_mqtt_config(config: RuntimeConfig) -> MqttConfig:
     """`MqttConfig` derive : DEUX champs changent, sept restent identiques.
 
     NAMESPACE — W4-E1 §8.4
@@ -545,18 +545,18 @@ def _config_mqtt_transactionnelle(config: RuntimeConfig) -> MqttConfig:
         L'unique client reste celui de `build_runtime`, et la surface le recoit
         tel quel.
     """
-    racine = config.read_surface.prefix
+    root = config.read_surface.prefix
     return replace(
         config.mqtt,
-        command_topic=build_topic(racine, "command"),
-        ack_topic_prefix=build_topic(racine, "ack"),
+        command_topic=build_topic(root, "command"),
+        ack_topic_prefix=build_topic(root, "ack"),
     )
 
 
 def run_lifecycle(
     config: RuntimeConfig,
     *,
-    surveilles: Sequence[int] = SIGNALS_SURVEILLES,
+    watched: Sequence[int] = WATCHED_SIGNALS,
 ) -> int:
     """Assemble, execute jusqu'a l'arret demande, et rend le resultat logique.
 
@@ -582,12 +582,12 @@ def run_lifecycle(
 
     FIL PRINCIPAL requis.
     """
-    with SignalScope(surveilles) as wakeup:
+    with SignalScope(watched) as wakeup:
         runtime: Runtime = build_runtime(
             config,
             wakeup.stop,
             clock=wakeup.clock,
-            transaction_factory=_composer_transaction(config),
+            transaction_factory=_compose_transaction(config),
         )
         runtime.runner.run()
         # Drainage ULTIME avant de conclure. Un signal peut arriver apres le
@@ -595,4 +595,4 @@ def run_lifecycle(
         # et il doit tout de meme etre rapporte. Sans cela, le resultat logique
         # dependrait du nombre d'interrogations faites par le runner.
         wakeup.stop.drain()
-        return resultat_logique(wakeup.stop.cause)
+        return logical_result(wakeup.stop.cause)

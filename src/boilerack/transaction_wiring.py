@@ -62,11 +62,11 @@ class TransactionSurface:
     (W2 §13.3), APRES `run_due()` :
 
         install()        une fois, AVANT connect()
-        admettre_un()    au plus UNE admission par iteration
-        executer_un()    au plus UNE execution par iteration
+        admit_one()    au plus UNE admission par iteration
+        execute_one()    au plus UNE execution par iteration
 
     Aucune de ces methodes n'est appelee depuis le fil reseau de Paho. Le seul
-    code qui s'y execute est `_deposer`, qui ne fait qu'un depot borne.
+    code qui s'y execute est `_deposit`, qui ne fait qu'un depot borne.
     """
 
     def __init__(
@@ -81,7 +81,7 @@ class TransactionSurface:
         self._intake = intake
         self._mqtt = mqtt
         self._command_topic = command_topic
-        self._installe = False
+        self._installed = False
 
     # -- installation, AVANT connect ----------------------------------------
 
@@ -105,15 +105,15 @@ class TransactionSurface:
         `TransactionalCore.attach()` n'est PAS utilise : il cablerait `submit`
         directement sur le rappel, ce que W2 §12.1.2 interdit en runtime.
         """
-        if self._installe:
+        if self._installed:
             raise RuntimeError("la surface transactionnelle est deja installee.")
-        self._mqtt.set_message_handler(self._deposer)
+        self._mqtt.set_message_handler(self._deposit)
         self._mqtt.subscribe(self._command_topic, qos=COMMAND_QOS)
-        self._installe = True
+        self._installed = True
 
     # -- contexte de rappel Paho : depot, et rien d'autre --------------------
 
-    def _deposer(self, message: Message) -> None:
+    def _deposit(self, message: Message) -> None:
         """Unique code execute sur le fil reseau de Paho (W2 §14.1).
 
         Ne publie pas, ne lit pas `vclient`, ne touche aucune structure du coeur,
@@ -125,7 +125,7 @@ class TransactionSurface:
 
     # -- proprietaire : admission puis execution ----------------------------
 
-    def admettre_un(self) -> bool:
+    def admit_one(self) -> bool:
         """Admet AU PLUS UN message. Rend `True` si un message a ete admis.
 
         W2 §13.1 : une admission par iteration. C'est la seule cadence pour
@@ -142,7 +142,7 @@ class TransactionSurface:
         self._core.submit(message)
         return True
 
-    def executer_un(self) -> None:
+    def execute_one(self) -> None:
         """Execute AU PLUS UNE transaction admise (W2 §13.1).
 
         `process_next()` rend `None` sans rien faire quand la file est vide :
@@ -170,7 +170,7 @@ class TransactionSurface:
 
     @property
     def installed(self) -> bool:
-        return self._installe
+        return self._installed
 
 
 def build_transaction_surface(

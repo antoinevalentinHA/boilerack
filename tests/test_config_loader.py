@@ -46,10 +46,10 @@ def sans_secret(monkeypatch):
 def ecrire(tmp_path):
     """Ecrit un TOML temporaire et rend son chemin."""
 
-    def _ecrire(contenu: str, nom: str = "boilerack.toml"):
-        chemin = tmp_path / nom
-        chemin.write_text(contenu, encoding="utf-8")
-        return chemin
+    def _ecrire(content: str, name: str = "boilerack.toml"):
+        path = tmp_path / name
+        path.write_text(content, encoding="utf-8")
+        return path
 
     return _ecrire
 
@@ -89,16 +89,16 @@ def test_table_inconnue_refusee(ecrire) -> None:
 
 
 @pytest.mark.parametrize(
-    ("table", "contenu"),
+    ("table", "content"),
     [
         ("mqtt", '[mqtt]\nhost = "b"\nhots = "x"\n[vclient]\nexecutable = "v"\n'),
         ("vclient", '[mqtt]\nhost = "b"\n[vclient]\nexecutable = "v"\nexecutible = "x"\n'),
         ("read_surface", MINIMALE + '\n[read_surface]\nprefixe = "x"\n'),
     ],
 )
-def test_cle_inconnue_refusee_dans_chaque_table(ecrire, table, contenu) -> None:
+def test_cle_inconnue_refusee_dans_chaque_table(ecrire, table, content) -> None:
     with pytest.raises(ConfigurationError, match=rf"cle inconnue : \[{table}\]"):
-        load_config(ecrire(contenu))
+        load_config(ecrire(content))
 
 
 def test_table_qui_n_en_est_pas_une(ecrire) -> None:
@@ -107,16 +107,16 @@ def test_table_qui_n_en_est_pas_une(ecrire) -> None:
 
 
 @pytest.mark.parametrize(
-    ("cle", "contenu"),
+    ("key", "content"),
     [
         ("[mqtt].host", '[mqtt]\nport = 1883\n[vclient]\nexecutable = "v"\n'),
         ("[vclient].executable", '[mqtt]\nhost = "b"\n[vclient]\nport = 3002\n'),
     ],
 )
-def test_cle_obligatoire_absente(ecrire, cle, contenu) -> None:
+def test_cle_obligatoire_absente(ecrire, key, content) -> None:
     with pytest.raises(ConfigurationError) as capture:
-        load_config(ecrire(contenu))
-    assert cle in str(capture.value)
+        load_config(ecrire(content))
+    assert key in str(capture.value)
     assert "obligatoire" in str(capture.value)
 
 
@@ -157,7 +157,7 @@ host = "broker.exemple.invalid"
 port = 8883
 client_id = "pont-1"
 keepalive = 45
-username = "utilisateur"
+username = "user"
 tls = true
 
 [vclient]
@@ -178,7 +178,7 @@ heartbeat_period_s = 15
         "pont-1",
         45,
     )
-    assert (config.mqtt.username, config.mqtt.tls) == ("utilisateur", True)
+    assert (config.mqtt.username, config.mqtt.tls) == ("user", True)
     assert (config.vclient.host, config.vclient.port) == ("vcontrold.exemple.invalid", 3002)
     assert config.vclient.read_timeout_s == 7.5
     assert config.read_surface.prefix == "maison/boiler"
@@ -208,36 +208,36 @@ _CLES_ENTIERES = [
 ]
 
 
-@pytest.mark.parametrize(("cle", "gabarit"), _CLES_ENTIERES)
+@pytest.mark.parametrize(("key", "gabarit"), _CLES_ENTIERES)
 @pytest.mark.parametrize("booleen", ["true", "false"])
 def test_un_booleen_est_refuse_partout_ou_un_entier_est_attendu(
-    ecrire, cle, gabarit, booleen
+    ecrire, key, gabarit, booleen
 ) -> None:
     """`isinstance(True, int)` vaut `True` : la garde doit porter sur le type exact."""
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(gabarit.format(v=booleen)))
-    assert cle in str(capture.value)
+    assert key in str(capture.value)
     assert "entier" in str(capture.value)
     assert "bool" in str(capture.value)
 
 
-@pytest.mark.parametrize(("cle", "gabarit"), _CLES_ENTIERES)
-def test_un_flottant_est_refuse_la_ou_un_entier_est_attendu(ecrire, cle, gabarit) -> None:
+@pytest.mark.parametrize(("key", "gabarit"), _CLES_ENTIERES)
+def test_un_flottant_est_refuse_la_ou_un_entier_est_attendu(ecrire, key, gabarit) -> None:
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(gabarit.format(v="30.5")))
-    assert cle in str(capture.value)
+    assert key in str(capture.value)
     assert "entier" in str(capture.value)
 
 
-@pytest.mark.parametrize(("cle", "gabarit"), _CLES_ENTIERES)
-def test_une_chaine_est_refusee_la_ou_un_entier_est_attendu(ecrire, cle, gabarit) -> None:
+@pytest.mark.parametrize(("key", "gabarit"), _CLES_ENTIERES)
+def test_une_chaine_est_refusee_la_ou_un_entier_est_attendu(ecrire, key, gabarit) -> None:
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(gabarit.format(v='"30"')))
-    assert cle in str(capture.value)
+    assert key in str(capture.value)
 
 
 @pytest.mark.parametrize(
-    ("cle", "contenu"),
+    ("key", "content"),
     [
         ("[mqtt].host", "[mqtt]\nhost = 1\n[vclient]\nexecutable = \"v\"\n"),
         ("[mqtt].client_id", '[mqtt]\nhost = "b"\nclient_id = 1\n[vclient]\nexecutable = "v"\n'),
@@ -247,17 +247,17 @@ def test_une_chaine_est_refusee_la_ou_un_entier_est_attendu(ecrire, cle, gabarit
         ("[read_surface].prefix", MINIMALE + "\n[read_surface]\nprefix = 1\n"),
     ],
 )
-def test_type_errone_la_ou_une_chaine_est_attendue(ecrire, cle, contenu) -> None:
+def test_type_errone_la_ou_une_chaine_est_attendue(ecrire, key, content) -> None:
     with pytest.raises(ConfigurationError) as capture:
-        load_config(ecrire(contenu))
-    assert cle in str(capture.value)
+        load_config(ecrire(content))
+    assert key in str(capture.value)
     assert "chaine" in str(capture.value)
 
 
-@pytest.mark.parametrize("valeur", ["1", '"true"', "1.0"])
-def test_tls_refuse_ce_qui_n_est_pas_un_booleen(ecrire, valeur) -> None:
+@pytest.mark.parametrize("value", ["1", '"true"', "1.0"])
+def test_tls_refuse_ce_qui_n_est_pas_un_booleen(ecrire, value) -> None:
     with pytest.raises(ConfigurationError, match=r"\[mqtt\].tls doit etre un booleen"):
-        load_config(ecrire(f'[mqtt]\nhost = "b"\ntls = {valeur}\n[vclient]\nexecutable = "v"\n'))
+        load_config(ecrire(f'[mqtt]\nhost = "b"\ntls = {value}\n[vclient]\nexecutable = "v"\n'))
 
 
 @pytest.mark.parametrize(("ecrit", "attendu"), [("5", 5.0), ("7.5", 7.5), ("10", 10.0)])
@@ -269,11 +269,11 @@ def test_read_timeout_accepte_entier_et_flottant(ecrire, ecrit, attendu) -> None
     assert isinstance(config.vclient.read_timeout_s, float)
 
 
-@pytest.mark.parametrize("valeur", ["true", "false", '"5"'])
-def test_read_timeout_refuse_booleen_et_chaine(ecrire, valeur) -> None:
+@pytest.mark.parametrize("value", ["true", "false", '"5"'])
+def test_read_timeout_refuse_booleen_et_chaine(ecrire, value) -> None:
     with pytest.raises(ConfigurationError, match=r"\[vclient\].read_timeout_s doit etre un nombre"):
         load_config(
-            ecrire(f'[mqtt]\nhost = "b"\n[vclient]\nexecutable = "v"\nread_timeout_s = {valeur}\n')
+            ecrire(f'[mqtt]\nhost = "b"\n[vclient]\nexecutable = "v"\nread_timeout_s = {value}\n')
         )
 
 
@@ -283,7 +283,7 @@ def test_read_timeout_refuse_booleen_et_chaine(ecrire, valeur) -> None:
 
 
 @pytest.mark.parametrize(
-    ("contenu", "attendu"),
+    ("content", "attendu"),
     [
         ('[mqtt]\nhost = ""\n[vclient]\nexecutable = "v"\n', "mqtt"),
         ('[mqtt]\nhost = "b"\nport = 70000\n[vclient]\nexecutable = "v"\n', "mqtt"),
@@ -297,9 +297,9 @@ def test_read_timeout_refuse_booleen_et_chaine(ecrire, valeur) -> None:
         (MINIMALE + "\n[read_surface]\nheartbeat_period_s = -1\n", "read_surface"),
     ],
 )
-def test_valeur_hors_domaine_refusee_avec_sa_table(ecrire, contenu, attendu) -> None:
+def test_valeur_hors_domaine_refusee_avec_sa_table(ecrire, content, attendu) -> None:
     with pytest.raises(ConfigurationError) as capture:
-        load_config(ecrire(contenu))
+        load_config(ecrire(content))
     assert f"[{attendu}]" in str(capture.value)
 
 
@@ -361,11 +361,11 @@ def test_password_dans_le_toml_est_refuse(ecrire) -> None:
     assert PASSWORD_ENV_VAR in message
 
 
-@pytest.mark.parametrize("cle", ["command_topic", "ack_topic_prefix"])
-def test_cles_hors_surface_refusees_nommement(ecrire, cle) -> None:
+@pytest.mark.parametrize("key", ["command_topic", "ack_topic_prefix"])
+def test_cles_hors_surface_refusees_nommement(ecrire, key) -> None:
     with pytest.raises(ConfigurationError) as capture:
-        load_config(ecrire(f'[mqtt]\nhost = "b"\n{cle} = "x"\n[vclient]\nexecutable = "v"\n'))
-    assert f"[mqtt].{cle}" in str(capture.value)
+        load_config(ecrire(f'[mqtt]\nhost = "b"\n{key} = "x"\n[vclient]\nexecutable = "v"\n'))
+    assert f"[mqtt].{key}" in str(capture.value)
     assert "interdit" in str(capture.value)
 
 
@@ -471,7 +471,7 @@ def test_l_autorite_est_partagee_avec_le_publieur() -> None:
 
 
 @pytest.mark.parametrize(
-    ("specs", "periode", "accepte"),
+    ("specs", "period", "accepte"),
     [
         (_SURFACE_BASSE, 40, True),
         (_SURFACE_BASSE, 41, False),
@@ -482,7 +482,7 @@ def test_l_autorite_est_partagee_avec_le_publieur() -> None:
         ((), 10_000, True),
     ],
 )
-def test_l_autorite_suit_la_surface_et_non_une_constante(specs, periode, accepte) -> None:
+def test_l_autorite_suit_la_surface_et_non_une_constante(specs, period, accepte) -> None:
     """Preuve anti-duplication, dans les DEUX sens.
 
     Une borne codee en dur a `90` accepterait 41 sur la surface basse et
@@ -491,10 +491,10 @@ def test_l_autorite_suit_la_surface_et_non_une_constante(specs, periode, accepte
     Le test interroge **l'autorite elle-meme**, il ne reproduit pas son calcul.
     """
     if accepte:
-        assert check_snapshot_period(specs, periode) is None
+        assert check_snapshot_period(specs, period) is None
     else:
         with pytest.raises(ValueError):
-            check_snapshot_period(specs, periode)
+            check_snapshot_period(specs, period)
 
 
 def test_surface_vide_ne_borne_rien() -> None:
@@ -509,21 +509,21 @@ def test_la_prevalidation_utilise_les_specs_du_runtime_config() -> None:
     qui est exactement le point d'injection prevu par le contrat.
     """
     from boilerack.adapters.config import MqttConfig, VclientConfig
-    from boilerack.config import _verifier_surface
+    from boilerack.config import _check_surface
     from boilerack.read_surface.config import ReadSurfaceConfig
 
-    def config(specs, periode):
+    def config(specs, period):
         return RuntimeConfig(
             mqtt=MqttConfig(host="b.invalid"),
             vclient=VclientConfig(executable="v"),
-            read_surface=ReadSurfaceConfig(snapshot_period_s=periode),
+            read_surface=ReadSurfaceConfig(snapshot_period_s=period),
             specs=specs,
         )
 
-    assert _verifier_surface(config(_SURFACE_BASSE, 40)) is None
+    assert _check_surface(config(_SURFACE_BASSE, 40)) is None
     with pytest.raises(ConfigurationError, match=r"\[read_surface\].snapshot_period_s"):
-        _verifier_surface(config(_SURFACE_BASSE, 41))
-    assert _verifier_surface(config(_SURFACE_HAUTE, 120)) is None
+        _check_surface(config(_SURFACE_BASSE, 41))
+    assert _check_surface(config(_SURFACE_HAUTE, 120)) is None
 
 
 # ---------------------------------------------------------------------------
@@ -537,7 +537,7 @@ def test_le_chargement_n_ouvre_ni_socket_ni_processus(ecrire, monkeypatch) -> No
     Le sabotage est pose juste avant l'appel et retire aussitot par
     `monkeypatch`, pour ne pas gener pytest lui-meme.
     """
-    chemin = ecrire(MINIMALE)
+    path = ecrire(MINIMALE)
 
     def interdit(*args, **kwargs):
         raise AssertionError("entree-sortie d'infrastructure pendant le chargement")
@@ -548,7 +548,7 @@ def test_le_chargement_n_ouvre_ni_socket_ni_processus(ecrire, monkeypatch) -> No
     monkeypatch.setattr(subprocess, "run", interdit)
     monkeypatch.setattr(subprocess, "Popen", interdit)
 
-    config = load_config(chemin)
+    config = load_config(path)
     assert config.mqtt.host == "broker.exemple.invalid"
 
 

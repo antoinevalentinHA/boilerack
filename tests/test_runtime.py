@@ -68,10 +68,10 @@ class _Lecteur:
 
     def read(self, command: str) -> ReadResult:
         self.appels.append(command)
-        statut = self.plan.get(command, TransportStatus.OK)
-        if statut is TransportStatus.OK:
-            return ReadResult(status=statut, value=21.5)
-        return ReadResult(status=statut)
+        status_value = self.plan.get(command, TransportStatus.OK)
+        if status_value is TransportStatus.OK:
+            return ReadResult(status=status_value, value=21.5)
+        return ReadResult(status=status_value)
 
 
 class _ArretApres:
@@ -99,9 +99,9 @@ class _ArretImmediat:
 class _Journal:
     """Publieur factice : journalise l'ordre exact des appels du runner."""
 
-    def __init__(self, echeances: list[float] | None = None) -> None:
+    def __init__(self, deadlines: list[float] | None = None) -> None:
         self.appels: list[str] = []
-        self.echeances = echeances or [1000.0]
+        self.deadlines = deadlines or [1000.0]
         self._i = 0
         self.started = False
 
@@ -115,9 +115,9 @@ class _Journal:
 
     def due_at(self) -> float:
         self.appels.append("due_at")
-        valeur = self.echeances[min(self._i, len(self.echeances) - 1)]
+        value = self.deadlines[min(self._i, len(self.deadlines) - 1)]
         self._i += 1
-        return valeur
+        return value
 
     def run_due(self) -> None:
         self.appels.append("run_due")
@@ -293,12 +293,12 @@ def test_config_defaut_read_surface() -> None:
 
 
 @pytest.mark.parametrize(
-    ("champ", "valeur"),
+    ("field_label", "value"),
     [("mqtt", "broker"), ("vclient", None), ("read_surface", 30)],
 )
-def test_config_refuse_un_type_errone(champ: str, valeur: object) -> None:
+def test_config_refuse_un_type_errone(field_label: str, value: object) -> None:
     with pytest.raises(ValueError, match="doit etre un"):
-        _config(**{champ: valeur})
+        _config(**{field_label: value})
 
 
 def test_config_ne_porte_aucune_valeur_de_site() -> None:
@@ -317,7 +317,7 @@ def test_config_ne_porte_aucune_valeur_de_site() -> None:
 
 def test_ordre_start_due_at_wait_run_due_stop() -> None:
     trace: list[str] = []
-    journal = _Journal(echeances=[1030.0])
+    journal = _Journal(deadlines=[1030.0])
     horloge = _HorlogeJournal(trace, _DEBUT, monotonic_start=1000.0)
     runner = _runner(journal, clock=horloge, stop=_ArretApres(1))
     runner.run()
@@ -334,7 +334,7 @@ def test_start_appele_une_seule_fois() -> None:
 
 
 def test_plusieurs_cycles() -> None:
-    journal = _Journal(echeances=[1010.0, 1020.0, 1030.0])
+    journal = _Journal(deadlines=[1010.0, 1020.0, 1030.0])
     horloge = _clock()
     _runner(journal, clock=horloge, stop=_ArretApres(3)).run()
     assert journal.appels == [
@@ -356,7 +356,7 @@ def test_aucun_appel_apres_l_arret() -> None:
 
 def test_le_runner_ne_cree_aucune_derive() -> None:
     """Il dort jusqu'a l'echeance demandee, sans marge ni rattrapage propre."""
-    journal = _Journal(echeances=[1030.0, 1060.0, 1090.0])
+    journal = _Journal(deadlines=[1030.0, 1060.0, 1090.0])
     horloge = _clock()
     _runner(journal, clock=horloge, stop=_ArretApres(3)).run()
     assert list(horloge.sleeps) == [30.0, 30.0, 30.0]
@@ -370,7 +370,7 @@ def test_le_runner_ne_cree_aucune_derive() -> None:
 
 def test_echeance_passee_aucune_attente() -> None:
     """Aucune duree negative, et `sleep` n'est meme pas appele."""
-    journal = _Journal(echeances=[900.0])
+    journal = _Journal(deadlines=[900.0])
     horloge = _clock()
     _runner(journal, clock=horloge, stop=_ArretApres(1)).run()
     assert list(horloge.sleeps) == []
@@ -378,7 +378,7 @@ def test_echeance_passee_aucune_attente() -> None:
 
 
 def test_echeance_exactement_atteinte_aucune_attente() -> None:
-    journal = _Journal(echeances=[1000.0])
+    journal = _Journal(deadlines=[1000.0])
     horloge = _clock()
     _runner(journal, clock=horloge, stop=_ArretApres(1)).run()
     assert list(horloge.sleeps) == []
@@ -426,7 +426,7 @@ def test_arret_survenant_pendant_l_attente_evite_un_cycle_superflu() -> None:
             # 1re : entree dans la boucle -> False ; 2e, apres l'attente -> True.
             return self.consultations >= 2
 
-    journal = _Journal(echeances=[1030.0])
+    journal = _Journal(deadlines=[1030.0])
     horloge = _clock()
     _runner(journal, clock=horloge, stop=_ArretPendantAttente()).run()
     assert journal.appels == ["start", "due_at", "stop"]
@@ -566,7 +566,7 @@ def test_attente_echoue() -> None:
         def sleep(self, seconds: float) -> None:
             raise OSError("sommeil interrompu")
 
-    journal = _Journal(echeances=[1030.0])
+    journal = _Journal(deadlines=[1030.0])
     horloge = _HorlogeQuiLeve(_DEBUT, monotonic_start=1000.0)
     with pytest.raises(OSError, match="sommeil interrompu"):
         _runner(journal, clock=horloge).run()
@@ -575,21 +575,21 @@ def test_attente_echoue() -> None:
 
 def test_run_due_echoue_arrete_la_boucle_et_remonte() -> None:
     """Le runner ne decide d'aucune politique de reprise."""
-    groupe = ExceptionGroup("echecs MQTT", [RuntimeError("KO topic")])
-    journal = _JournalQuiLeve("run_due", groupe)
+    group = ExceptionGroup("echecs MQTT", [RuntimeError("KO topic")])
+    journal = _JournalQuiLeve("run_due", group)
     with pytest.raises(ExceptionGroup) as capture:
         _runner(journal, stop=_ArretApres(5)).run()
-    assert capture.value is groupe  # identite preservee, aucune traduction
+    assert capture.value is group  # identite preservee, aucune traduction
     assert journal.appels == ["start", "due_at", "run_due", "stop"]
 
 
 def test_run_due_puis_stop_echouent_tous_deux() -> None:
-    groupe = ExceptionGroup("echecs MQTT", [RuntimeError("KO topic")])
-    journal = _JournalQuiLeve("run_due", groupe, stop_echoue=True)
+    group = ExceptionGroup("echecs MQTT", [RuntimeError("KO topic")])
+    journal = _JournalQuiLeve("run_due", group, stop_echoue=True)
     with pytest.raises(ExceptionGroup) as capture:
         _runner(journal, stop=_ArretApres(5)).run()
     assert len(capture.value.exceptions) == 2
-    assert capture.value.exceptions[0] is groupe
+    assert capture.value.exceptions[0] is group
     assert isinstance(capture.value.exceptions[1], RuntimeError)
 
 

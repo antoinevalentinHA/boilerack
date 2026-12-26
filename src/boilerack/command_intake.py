@@ -59,8 +59,8 @@ class CommandIntake:
         if capacity <= 0:
             raise ValueError(f"la capacite doit etre strictement positive : {capacity!r}")
         self._capacity = capacity
-        self._file: queue.Queue[Message] = queue.Queue(maxsize=capacity)
-        self._debordements = 0
+        self._slot_queue: queue.Queue[Message] = queue.Queue(maxsize=capacity)
+        self._overflow_count = 0
 
     # -- depot, depuis n'importe quel fil ------------------------------------
 
@@ -71,9 +71,9 @@ class CommandIntake:
         a l'observabilite et aux tests, pas a acquitter un demandeur.
         """
         try:
-            self._file.put_nowait(message)
+            self._slot_queue.put_nowait(message)
         except queue.Full:
-            self._debordements += 1
+            self._overflow_count += 1
             # W2 §16.4 : journalise, sans ACK, et NON assimilable a la fenetre de
             # coupure de W1 §17.3 — le pont est ici connecte et sain.
             logger.warning(
@@ -81,7 +81,7 @@ class CommandIntake:
                 "capacite=%d topic=%s debordements=%d",
                 self._capacity,
                 message.topic,
-                self._debordements,
+                self._overflow_count,
             )
             return False
         return True
@@ -94,7 +94,7 @@ class CommandIntake:
         Ne bloque jamais. Appele par le seul contexte proprietaire (W2 §12).
         """
         try:
-            return self._file.get_nowait()
+            return self._slot_queue.get_nowait()
         except queue.Empty:
             return None
 
@@ -107,9 +107,9 @@ class CommandIntake:
     @property
     def depth(self) -> int:
         """Profondeur courante. Indicative : un autre fil peut deposer entre-temps."""
-        return self._file.qsize()
+        return self._slot_queue.qsize()
 
     @property
     def overflows(self) -> int:
         """Nombre de messages abandonnes faute de place, depuis la creation."""
-        return self._debordements
+        return self._overflow_count

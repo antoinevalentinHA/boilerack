@@ -105,10 +105,10 @@ def test_une_seule_commande_est_partagee_en_v1() -> None:
     distinctes servent donc dix mesures — et le publieur memoise la lecture par
     cycle pour que ce partage ne coute pas une seconde invocation.
     """
-    lectures = [s.read for s in V1_MEASUREMENTS]
-    assert len(lectures) == 10
-    assert len(set(lectures)) == 9
-    partagees = {r for r in lectures if lectures.count(r) > 1}
+    readings = [s.read for s in V1_MEASUREMENTS]
+    assert len(readings) == 10
+    assert len(set(readings)) == 9
+    partagees = {r for r in readings if readings.count(r) > 1}
     assert partagees == {"getBrennerStatus"}
 
 
@@ -160,26 +160,26 @@ def test_les_deux_mesures_de_brulleur_et_leur_projection() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("periode", "attendu"), [(1, 3), (30, 90), (60, 180)])
-def test_default_fresh_max(periode: int, attendu: int) -> None:
-    assert default_fresh_max(periode) == attendu
+@pytest.mark.parametrize(("period", "attendu"), [(1, 3), (30, 90), (60, 180)])
+def test_default_fresh_max(period: int, attendu: int) -> None:
+    assert default_fresh_max(period) == attendu
 
 
-@pytest.mark.parametrize("periode", [0, -1, -30])
-def test_default_fresh_max_refuse_une_periode_non_positive(periode: int) -> None:
+@pytest.mark.parametrize("period", [0, -1, -30])
+def test_default_fresh_max_refuse_une_periode_non_positive(period: int) -> None:
     with pytest.raises(ValueError, match="strictement positif"):
-        default_fresh_max(periode)
+        default_fresh_max(period)
 
 
-@pytest.mark.parametrize("periode", [True, False, 30.0, "30", None])
-def test_default_fresh_max_refuse_un_type_invalide(periode: object) -> None:
+@pytest.mark.parametrize("period", [True, False, 30.0, "30", None])
+def test_default_fresh_max_refuse_un_type_invalide(period: object) -> None:
     with pytest.raises(ValueError, match="doit etre un entier"):
-        default_fresh_max(periode)  # type: ignore[arg-type]
+        default_fresh_max(period)  # type: ignore[arg-type]
 
 
 def test_default_fresh_max_respecte_toujours_l_invariant() -> None:
-    for periode in (1, 7, 30, 60, 3600):
-        assert default_fresh_max(periode) > periode
+    for period in (1, 7, 30, 60, 3600):
+        assert default_fresh_max(period) > period
 
 
 # ---------------------------------------------------------------------------
@@ -192,24 +192,24 @@ def test_declaration_valide_acceptee() -> None:
     assert (spec.role, spec.period_s, spec.fresh_max_s) == ("r", 30, 90)
 
 
-@pytest.mark.parametrize("champ", ["role", "read", "suffix"])
-@pytest.mark.parametrize("valeur", ["", None, 7, b"x"])
-def test_chaines_obligatoires(champ: str, valeur: object) -> None:
+@pytest.mark.parametrize("field_label", ["role", "read", "suffix"])
+@pytest.mark.parametrize("value", ["", None, 7, b"x"])
+def test_chaines_obligatoires(field_label: str, value: object) -> None:
     with pytest.raises(ValueError, match="chaine non vide"):
-        _spec(**{champ: valeur})
+        _spec(**{field_label: value})
 
 
-@pytest.mark.parametrize("champ", ["period_s", "fresh_max_s"])
-@pytest.mark.parametrize("valeur", [True, False, 30.0, "30", None])
-def test_entiers_obligatoires_booleens_refuses(champ: str, valeur: object) -> None:
+@pytest.mark.parametrize("field_label", ["period_s", "fresh_max_s"])
+@pytest.mark.parametrize("value", [True, False, 30.0, "30", None])
+def test_entiers_obligatoires_booleens_refuses(field_label: str, value: object) -> None:
     with pytest.raises(ValueError, match="doit etre un entier"):
-        _spec(**{champ: valeur})
+        _spec(**{field_label: value})
 
 
-@pytest.mark.parametrize("periode", [0, -5])
-def test_periode_strictement_positive(periode: int) -> None:
+@pytest.mark.parametrize("period", [0, -5])
+def test_periode_strictement_positive(period: int) -> None:
     with pytest.raises(ValueError, match="strictement positif"):
-        _spec(period_s=periode, fresh_max_s=999)
+        _spec(period_s=period, fresh_max_s=999)
 
 
 @pytest.mark.parametrize("seuil", [0, -5])
@@ -305,15 +305,15 @@ _BORNE_HAUTE = (
 )
 
 
-@pytest.mark.parametrize("periode", [1, 30, 89, 90])
-def test_periode_sous_la_borne_v1_acceptee(periode: int) -> None:
-    assert check_snapshot_period(V1_MEASUREMENTS, periode) is None
+@pytest.mark.parametrize("period", [1, 30, 89, 90])
+def test_periode_sous_la_borne_v1_acceptee(period: int) -> None:
+    assert check_snapshot_period(V1_MEASUREMENTS, period) is None
 
 
-@pytest.mark.parametrize("periode", [91, 120, 10_000])
-def test_periode_au_dessus_de_la_borne_v1_refusee(periode: int) -> None:
+@pytest.mark.parametrize("period", [91, 120, 10_000])
+def test_periode_au_dessus_de_la_borne_v1_refusee(period: int) -> None:
     with pytest.raises(ValueError, match="snapshot_period_s"):
-        check_snapshot_period(V1_MEASUREMENTS, periode)
+        check_snapshot_period(V1_MEASUREMENTS, period)
 
 
 def test_le_message_nomme_la_periode_et_la_borne() -> None:
@@ -325,7 +325,7 @@ def test_le_message_nomme_la_periode_et_la_borne() -> None:
 
 
 @pytest.mark.parametrize(
-    ("specs", "periode", "accepte"),
+    ("specs", "period", "accepte"),
     [
         (_BORNE_BASSE, 40, True),
         (_BORNE_BASSE, 41, False),
@@ -334,15 +334,15 @@ def test_le_message_nomme_la_periode_et_la_borne() -> None:
         (_BORNE_HAUTE, 120, True),
     ],
 )
-def test_la_borne_suit_les_specs_et_non_une_constante(specs, periode, accepte) -> None:
+def test_la_borne_suit_les_specs_et_non_une_constante(specs, period, accepte) -> None:
     """La borne est DYNAMIQUE. Une constante `90` trahirait dans un sens ou
     dans l'autre : elle accepterait 41 sur la surface basse, et refuserait 120
     sur la surface haute."""
     if accepte:
-        assert check_snapshot_period(specs, periode) is None
+        assert check_snapshot_period(specs, period) is None
     else:
         with pytest.raises(ValueError):
-            check_snapshot_period(specs, periode)
+            check_snapshot_period(specs, period)
 
 
 def test_surface_vide_ne_borne_rien() -> None:

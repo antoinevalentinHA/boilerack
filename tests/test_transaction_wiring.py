@@ -113,13 +113,13 @@ def paho_message(request_id: str = None, role: str = "temp_consigne", value=21.0
     )
 
 
-def _surface(*, config: MqttConfig = CONFIG, lectures: dict | None = None, **kw):
+def _surface(*, config: MqttConfig = CONFIG, readings: dict | None = None, **kw):
     """Surface transactionnelle REELLE, cablee sur des doubles de frontiere."""
     paho = PahoDouble()
     mqtt = PahoMqttClient(config, client=paho)
     paho.adaptateur = mqtt
     clock = VirtualClock(DEBUT)
-    vclient = VClientEnregistreur(lectures)
+    vclient = VClientEnregistreur(readings)
     surface = build_transaction_surface(
         mqtt=mqtt,
         clock=clock,
@@ -147,16 +147,16 @@ def _runner(surface, mqtt, vclient, clock, stop):
 
 
 def _poll(depot):
-    """`poll()` BORNE. Voir `_pomper` pour le motif."""
+    """`poll()` BORNE. Voir `_pump` pour le motif."""
     return sans_bloquer(depot.poll)
 
 
 def _admettre(surface):
-    """`admettre_un()` BORNE."""
-    return sans_bloquer(surface.admettre_un)
+    """`admit_one()` BORNE."""
+    return sans_bloquer(surface.admit_one)
 
 
-def _pomper(runner):
+def _pump(runner):
     """Une iteration de pompage, BORNEE.
 
     Toutes les operations du proprietaire qui interrogent le depot passent par
@@ -165,7 +165,7 @@ def _pomper(runner):
     rougir. Une suite qui pend ne prouve rien et immobiliserait l'integration
     continue ; ces enveloppes transforment le gel en echec observable.
     """
-    return sans_bloquer(runner._pomper)
+    return sans_bloquer(runner._pump)
 
 
 def _run(runner):
@@ -224,13 +224,13 @@ def test_poll_sur_depot_vide_ne_bloque_jamais() -> None:
     """
     depot = CommandIntake(4)
     appels: list = []
-    get_reel = depot._file.get
+    get_reel = depot._slot_queue.get
 
     def get_espionne(*args, **kwargs):
         appels.append((args, kwargs))
         return get_reel(*args, **kwargs)
 
-    depot._file.get = get_espionne  # type: ignore[method-assign]
+    depot._slot_queue.get = get_espionne  # type: ignore[method-assign]
 
     assert sans_bloquer(depot.poll) is None
 
@@ -247,13 +247,13 @@ def test_poll_sur_depot_non_vide_reste_non_bloquant() -> None:
     depot = CommandIntake(4)
     depot.offer(message(rid(1)))
     appels: list = []
-    get_reel = depot._file.get
+    get_reel = depot._slot_queue.get
 
     def get_espionne(*args, **kwargs):
         appels.append((args, kwargs))
         return get_reel(*args, **kwargs)
 
-    depot._file.get = get_espionne  # type: ignore[method-assign]
+    depot._slot_queue.get = get_espionne  # type: ignore[method-assign]
 
     assert sans_bloquer(depot.poll) is not None
     args, kwargs = appels[0]
@@ -357,7 +357,7 @@ def test_la_capacite_du_depot_peut_etre_superieure() -> None:
 
 def test_le_gestionnaire_est_installe_avant_connect() -> None:
     """W2 §18.3, prouve par OBSERVATION a l'instant precis du `connect()`."""
-    surface, mqtt, paho, vclient, clock = _surface(lectures={"get_sonde": 20.0})
+    surface, mqtt, paho, vclient, clock = _surface(readings={"get_sonde": 20.0})
     runner = _runner(surface, mqtt, vclient, clock, StopArme(arme=True))
     _run(runner)
     assert paho.handler_present_au_connect is True
@@ -365,7 +365,7 @@ def test_le_gestionnaire_est_installe_avant_connect() -> None:
 
 def test_la_souscription_est_demandee_avant_connect() -> None:
     """W0 enregistre l'intention inconditionnellement ; l'ordre reste prouve."""
-    surface, mqtt, paho, vclient, clock = _surface(lectures={"get_sonde": 20.0})
+    surface, mqtt, paho, vclient, clock = _surface(readings={"get_sonde": 20.0})
     runner = _runner(surface, mqtt, vclient, clock, StopArme(arme=True))
     _run(runner)
     assert paho.souscriptions_au_connect == (("site/commande", COMMAND_QOS),)
@@ -469,7 +469,7 @@ def test_le_gestionnaire_installe_n_est_pas_submit() -> None:
     surface, mqtt, _, _, _ = _surface()
     surface.install()
     assert mqtt._handler is not surface.core.submit
-    assert mqtt._handler == surface._deposer
+    assert mqtt._handler == surface._deposit
 
 
 # ---------------------------------------------------------------------------
@@ -488,31 +488,31 @@ def _instrumenter(runner, surface, journal) -> None:
     """Enveloppe les trois operations de l'iteration, sans changer leur effet."""
     publieur = runner.publisher
     run_due_reel = publieur.run_due
-    admettre_reel = surface.admettre_un
-    executer_reel = surface.executer_un
+    admettre_reel = surface.admit_one
+    executer_reel = surface.execute_one
 
     def run_due():
         journal.evenements.append("run_due")
         return run_due_reel()
 
     def admettre():
-        resultat = admettre_reel()
-        journal.evenements.append(f"admission={resultat}")
-        return resultat
+        outcome = admettre_reel()
+        journal.evenements.append(f"admission={outcome}")
+        return outcome
 
     def executer():
         journal.evenements.append("process_next")
         return executer_reel()
 
     publieur.run_due = run_due  # type: ignore[method-assign]
-    surface.admettre_un = admettre  # type: ignore[method-assign]
-    surface.executer_un = executer  # type: ignore[method-assign]
+    surface.admit_one = admettre  # type: ignore[method-assign]
+    surface.execute_one = executer  # type: ignore[method-assign]
 
 
 def test_ordre_run_due_puis_admission_puis_process_next() -> None:
     """W2 §13.3 : l'ordre d'iteration est normatif."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     stop = StopArme()
     runner = _runner(surface, mqtt, vclient, clock, stop)
@@ -524,7 +524,7 @@ def test_ordre_run_due_puis_admission_puis_process_next() -> None:
     surface.intake.offer(message(rid(1)))
     # Une seule iteration, pilotee directement, dans l'ordre du contrat.
     runner.publisher.run_due()
-    _pomper(runner)
+    _pump(runner)
 
     assert journal.evenements == ["run_due", "admission=True", "process_next"]
 
@@ -533,11 +533,11 @@ def test_ordre_dans_la_vraie_boucle_du_runner() -> None:
     """W2 §13.3 : l'ordre est prouve dans `run()`, pas seulement a la main.
 
     Le test precedent pilote les trois operations lui-meme ; il ne pourrait donc
-    pas voir un `_boucler` qui les enchainerait dans le mauvais ordre. Celui-ci
+    pas voir un `_loop` qui les enchainerait dans le mauvais ordre. Celui-ci
     execute la boucle REELLE, sur exactement une iteration.
     """
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     # Trois consultations d'arret par iteration : la quatrieme sort de la boucle.
     stop = StopApres(3)
@@ -580,14 +580,14 @@ def test_admettre_sur_depot_vide_ne_fait_rien() -> None:
 def test_executer_sur_file_vide_ne_fait_rien() -> None:
     surface, _, _, vclient, _ = _surface()
     surface.install()
-    surface.executer_un()
+    surface.execute_one()
     assert vclient.appels == []
 
 
 def test_la_profondeur_du_coeur_revient_a_zero_apres_chaque_iteration() -> None:
     """W2 §13.1 : la file du coeur ne diverge pas — exposition bornee a 1."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     surface.install()
     for n in range(4):
@@ -597,7 +597,7 @@ def test_la_profondeur_du_coeur_revient_a_zero_apres_chaque_iteration() -> None:
     for _ in range(4):
         _admettre(surface)
         profondeurs.append(surface.core.queue_depth)
-        surface.executer_un()
+        surface.execute_one()
         profondeurs.append(surface.core.queue_depth)
 
     # Apres chaque admission : 1. Apres chaque execution : 0.
@@ -618,8 +618,8 @@ def test_la_voie_transactionnelle_est_reservee_aux_mots_cles() -> None:
     assert parametres["transaction"].default is None
     # Les trois dependances historiques restent positionnelles, dans l'ordre.
     positionnels = [
-        nom
-        for nom, p in parametres.items()
+        name
+        for name, p in parametres.items()
         if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     ]
     assert positionnels == ["self", "publisher", "clock", "stop"]
@@ -669,14 +669,14 @@ def test_sans_voie_transactionnelle_la_boucle_reste_celle_de_c8() -> None:
 
 def test_arret_demande_n_admet_plus_rien() -> None:
     """W2 §19.3.1 : plus aucune admission apres la demande d'arret."""
-    surface, mqtt, paho, vclient, clock = _surface(lectures={"get_sonde": 20.0})
+    surface, mqtt, paho, vclient, clock = _surface(readings={"get_sonde": 20.0})
     stop = StopArme(arme=True)
     runner = _runner(surface, mqtt, vclient, clock, stop)
     surface.install()
     surface.intake.offer(message(rid(1)))
     paho.published.clear()
 
-    _pomper(runner)
+    _pump(runner)
 
     assert surface.core.queue_depth == 0
     assert surface.intake.depth == 1  # depose, jamais admis
@@ -686,7 +686,7 @@ def test_arret_demande_n_admet_plus_rien() -> None:
 def test_arret_apres_admission_execute_la_transaction_de_l_iteration() -> None:
     """W2 §19.3.2 : la commande admise dans l'iteration y est executee."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     stop = StopArme(arme=False)
     runner = _runner(surface, mqtt, vclient, clock, stop)
@@ -695,12 +695,12 @@ def test_arret_apres_admission_execute_la_transaction_de_l_iteration() -> None:
     paho.published.clear()
 
     # L'arret survient PENDANT l'iteration, entre l'admission et l'execution.
-    def arreter(quoi, command, value):
-        if quoi == "write":
+    def arreter(what, command, value):
+        if what == "write":
             stop.arme = True
 
     vclient.pendant = arreter
-    _pomper(runner)
+    _pump(runner)
 
     statuts = [a["status"] for a in _acks(paho)]
     assert statuts == [AckStatus.ACCEPTED.value, AckStatus.APPLIED.value]
@@ -715,7 +715,7 @@ def test_arret_entre_admission_et_execution_execute_quand_meme() -> None:
     l'execution a l'arret laisserait ici un `accepted` orphelin.
     """
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     stop = StopArme(arme=False)
     runner = _runner(surface, mqtt, vclient, clock, stop)
@@ -732,7 +732,7 @@ def test_arret_entre_admission_et_execution_execute_quand_meme() -> None:
         return info
 
     paho.publish = publier  # type: ignore[method-assign]
-    _pomper(runner)
+    _pump(runner)
 
     assert [a["status"] for a in _acks(paho)] == [
         AckStatus.ACCEPTED.value,
@@ -759,7 +759,7 @@ def test_aucun_drain_au_shutdown() -> None:
 def test_une_seule_execution_par_iteration_meme_avec_plusieurs_admises() -> None:
     """Le pompage n'appelle `process_next` qu'une fois : pas de drainage cache."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     runner = _runner(surface, mqtt, vclient, clock, StopArme())
     surface.install()
@@ -768,7 +768,7 @@ def test_une_seule_execution_par_iteration_meme_avec_plusieurs_admises() -> None
     surface.core.submit(message(rid(2)))
     assert surface.core.queue_depth == 2
 
-    _pomper(runner)
+    _pump(runner)
 
     # Une seule a ete executee : la profondeur ne tombe pas a zero.
     assert surface.core.queue_depth == 1
@@ -783,7 +783,7 @@ def test_une_seule_execution_par_iteration_meme_avec_plusieurs_admises() -> None
 def test_e2e_accepted_puis_applied() -> None:
     """Chaine complete : rappel Paho -> depot -> admission -> execution -> ACK."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     runner = _runner(surface, mqtt, vclient, clock, StopArme())
     surface.install()
@@ -795,7 +795,7 @@ def test_e2e_accepted_puis_applied() -> None:
     assert surface.core.queue_depth == 0  # rien n'est admis sur le fil de rappel
 
     runner.publisher.run_due()
-    _pomper(runner)
+    _pump(runner)
 
     acks = _acks(paho)
     assert [a["status"] for a in acks] == [
@@ -809,13 +809,13 @@ def test_e2e_accepted_puis_applied() -> None:
 
 def test_e2e_verdict_terminal_rejete() -> None:
     """Un role inconnu du profil produit un terminal C3, sans aucune ecriture."""
-    surface, mqtt, paho, vclient, clock = _surface(lectures={"get_sonde": 20.0})
+    surface, mqtt, paho, vclient, clock = _surface(readings={"get_sonde": 20.0})
     runner = _runner(surface, mqtt, vclient, clock, StopArme())
     surface.install()
     paho.published.clear()
 
     paho.fire_on_message(paho_message(rid(2), "role_inconnu", 21.0))
-    _pomper(runner)
+    _pump(runner)
 
     acks = _acks(paho)
     assert [a["status"] for a in acks] == [AckStatus.REJECTED.value]
@@ -824,13 +824,13 @@ def test_e2e_verdict_terminal_rejete() -> None:
 
 
 def test_e2e_commande_expiree_rejetee_sans_ecriture() -> None:
-    surface, mqtt, paho, vclient, clock = _surface(lectures={"get_sonde": 20.0})
+    surface, mqtt, paho, vclient, clock = _surface(readings={"get_sonde": 20.0})
     runner = _runner(surface, mqtt, vclient, clock, StopArme())
     surface.install()
     paho.published.clear()
 
     paho.fire_on_message(paho_message(rid(3), "temp_consigne", 21.0, ttl_s=-1.0))
-    _pomper(runner)
+    _pump(runner)
 
     acks = _acks(paho)
     assert [a["status"] for a in acks] == [AckStatus.REJECTED.value]
@@ -841,7 +841,7 @@ def test_e2e_commande_expiree_rejetee_sans_ecriture() -> None:
 def test_aucune_operation_vclient_simultanee() -> None:
     """W2 §15.2 : lecture de telemetrie et ecriture partagent le proprietaire."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     runner = _runner(surface, mqtt, vclient, clock, StopArme())
     surface.install()
@@ -849,7 +849,7 @@ def test_aucune_operation_vclient_simultanee() -> None:
     paho.fire_on_message(paho_message(rid(1), "temp_consigne", 21.0))
 
     runner.publisher.run_due()
-    _pomper(runner)
+    _pump(runner)
 
     assert vclient.recouvrements == 0
     # L'ordre est celui du contrat : telemetrie d'abord, transaction ensuite.
@@ -861,8 +861,8 @@ def test_une_lecture_concurrente_pendant_une_ecriture_serait_detectee() -> None:
     """Le detecteur de recouvrement n'est pas vacant : il sait echouer."""
     vclient = VClientEnregistreur({"get_sonde": 1.0})
 
-    def intrusion(quoi, command, value):
-        if quoi == "write":
+    def intrusion(what, command, value):
+        if what == "write":
             vclient.read("get_sonde")
 
     vclient.pendant = intrusion
@@ -873,7 +873,7 @@ def test_une_lecture_concurrente_pendant_une_ecriture_serait_detectee() -> None:
 def test_coupure_mqtt_ne_modifie_pas_le_verdict_metier() -> None:
     """W2 §24 : le verdict depend de `vclient`, jamais du transport."""
     surface, mqtt, paho, vclient, clock = _surface(
-        lectures={"get_sonde": 20.0, "get_temp_consigne": 21.0}
+        readings={"get_sonde": 20.0, "get_temp_consigne": 21.0}
     )
     _runner(surface, mqtt, vclient, clock, StopArme())
     surface.install()
@@ -885,7 +885,7 @@ def test_coupure_mqtt_ne_modifie_pas_le_verdict_metier() -> None:
     paho.publish_rc = 1  # toute publication ulterieure echoue
     paho.published.clear()
 
-    surface.executer_un()
+    surface.execute_one()
 
     # L'ecriture a bien eu lieu, et le verdict est en cache malgre l'echec MQTT.
     assert vclient.ecritures == (("write", "set_temp_consigne", 21.0),)
@@ -947,14 +947,14 @@ def test_l_adaptateur_vclient_reel_ne_sait_pas_ecrire() -> None:
     # Implementations de `write` dans la couche ADAPTATEURS. Le scan reste borne
     # a `adapters/` comme avant W4-B : `transport/vclient.py` y DECLARE `write`
     # dans le Protocol, et une declaration n'est pas une implementation.
-    racine = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
     ecrivains = []
-    for fichier in (racine / "adapters").rglob("*.py"):
-        if "__pycache__" in fichier.parts:
+    for file in (root / "adapters").rglob("*.py"):
+        if "__pycache__" in file.parts:
             continue
-        for noeud in ast.walk(ast.parse(fichier.read_text(encoding="utf-8"))):
+        for noeud in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if isinstance(noeud, ast.FunctionDef) and noeud.name == "write":
-                ecrivains.append(fichier.name)
+                ecrivains.append(file.name)
     assert sorted(ecrivains) == ["vclient_write.py"]
 
     # L'unique ecrivain etend le lecteur au lieu de le dupliquer, et satisfait
@@ -979,18 +979,18 @@ def test_les_constructeurs_de_profil_sont_une_liste_fermee() -> None:
     aucun adaptateur d'ecriture reel — et sur le fait qu'aucun module de
     production n'appelle la fabrique (`tests/core/test_production_profile.py`).
     """
-    racine = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
     constructeurs = []
-    for fichier in racine.rglob("*.py"):
-        if "__pycache__" in fichier.parts:
+    for file in root.rglob("*.py"):
+        if "__pycache__" in file.parts:
             continue
-        for noeud in ast.walk(ast.parse(fichier.read_text(encoding="utf-8"))):
+        for noeud in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if (
                 isinstance(noeud, ast.Call)
                 and isinstance(noeud.func, ast.Name)
                 and noeud.func.id == "Profile"
             ):
-                constructeurs.append(fichier.relative_to(racine).as_posix())
+                constructeurs.append(file.relative_to(root).as_posix())
     assert sorted(constructeurs) == [
         "core/production_profile.py",
         "testing/fake_profile.py",
@@ -1004,19 +1004,19 @@ def test_aucun_double_de_test_importe_par_le_code_de_production() -> None:
     commentaire ou en docstring — `clock.py` cite `VirtualClock` pour expliquer
     sa propre couture — n'est pas une dependance.
     """
-    racine = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
     fautifs = []
-    for fichier in racine.rglob("*.py"):
-        if "__pycache__" in fichier.parts or "testing" in fichier.parts:
+    for file in root.rglob("*.py"):
+        if "__pycache__" in file.parts or "testing" in file.parts:
             continue
-        for noeud in ast.walk(ast.parse(fichier.read_text(encoding="utf-8"))):
-            cible = None
+        for noeud in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
+            target = None
             if isinstance(noeud, ast.Import):
-                cible = " ".join(a.name for a in noeud.names)
+                target = " ".join(a.name for a in noeud.names)
             elif isinstance(noeud, ast.ImportFrom) and noeud.module:
-                cible = noeud.module
-            if cible and "boilerack.testing" in cible:
-                fautifs.append(fichier.relative_to(racine).as_posix())
+                target = noeud.module
+            if target and "boilerack.testing" in target:
+                fautifs.append(file.relative_to(root).as_posix())
     assert fautifs == []
 
 
@@ -1033,13 +1033,13 @@ def test_aucune_ecriture_vclient_reelle_dans_le_code_de_production() -> None:
     `testing/`, ce sont les noms FICTIFS du double : les y trouver signalerait
     qu'un test a fui dans le produit.
     """
-    racine = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
-    for fichier in racine.rglob("*.py"):
-        if "__pycache__" in fichier.parts or "testing" in fichier.parts:
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
+    for file in root.rglob("*.py"):
+        if "__pycache__" in file.parts or "testing" in file.parts:
             continue
-        source = fichier.read_text(encoding="utf-8")
+        source = file.read_text(encoding="utf-8")
         for interdit in ("setTempConsigne", "set_temp_consigne", "set_mode"):
-            assert interdit not in source, f"{fichier.name} : {interdit}"
+            assert interdit not in source, f"{file.name} : {interdit}"
 
 
 def test_la_surface_exige_les_deux_dependances_de_w4() -> None:
@@ -1071,28 +1071,28 @@ def test_la_surface_n_est_composee_que_par_lifecycle() -> None:
     Le cas OUVERT est le necessaire : le cas ferme seul serait satisfait par une
     couture supprimee.
     """
-    racine = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
     appelants = []
-    for fichier in racine.rglob("*.py"):
-        if "__pycache__" in fichier.parts:
+    for file in root.rglob("*.py"):
+        if "__pycache__" in file.parts:
             continue
-        arbre = ast.parse(fichier.read_text(encoding="utf-8"))
+        arbre = ast.parse(file.read_text(encoding="utf-8"))
         alias: dict[str, str] = {}
         for noeud in ast.walk(arbre):
             if isinstance(noeud, ast.ImportFrom):
-                for nom in noeud.names:
-                    alias[nom.asname or nom.name] = nom.name
+                for name in noeud.names:
+                    alias[name.asname or name.name] = name.name
         for noeud in ast.walk(arbre):
             if not isinstance(noeud, ast.Call):
                 continue
-            cible = noeud.func
-            nom = None
-            if isinstance(cible, ast.Name):
-                nom = alias.get(cible.id, cible.id)
-            elif isinstance(cible, ast.Attribute):
-                nom = cible.attr
-            if nom == "build_transaction_surface":
-                appelants.append(fichier.relative_to(racine).as_posix())
+            target = noeud.func
+            name = None
+            if isinstance(target, ast.Name):
+                name = alias.get(target.id, target.id)
+            elif isinstance(target, ast.Attribute):
+                name = target.attr
+            if name == "build_transaction_surface":
+                appelants.append(file.relative_to(root).as_posix())
     assert sorted(appelants) == ["lifecycle.py"]
 
 
@@ -1102,13 +1102,13 @@ def test_aucun_second_client_mqtt() -> None:
     assert surface._mqtt is mqtt
     assert surface.core._mqtt is mqtt
 
-    racine = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "boilerack"
     constructions = []
-    for fichier in racine.rglob("*.py"):
-        if "__pycache__" in fichier.parts:
+    for file in root.rglob("*.py"):
+        if "__pycache__" in file.parts:
             continue
-        source = fichier.read_text(encoding="utf-8")
-        constructions += [fichier.name] * source.count("PahoMqttClient(")
+        source = file.read_text(encoding="utf-8")
+        constructions += [file.name] * source.count("PahoMqttClient(")
     # Une seule construction dans tout le code de production : `build_runtime`.
     assert constructions == ["runtime.py"]
 

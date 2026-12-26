@@ -35,14 +35,14 @@ def charger_installateur() -> ModuleType:
     du runtime (propriete P14). L'importer par `import install` supposerait qu'il
     soit sur `sys.path`, ce que rien ne garantit et que rien ne doit garantir.
     """
-    nom = "boilerack_installateur_sous_test"
-    specification = importlib.util.spec_from_file_location(nom, CHEMIN_INSTALLATEUR)
+    name = "boilerack_installateur_sous_test"
+    specification = importlib.util.spec_from_file_location(name, CHEMIN_INSTALLATEUR)
     assert specification is not None and specification.loader is not None
     module = importlib.util.module_from_spec(specification)
     # ENREGISTREMENT AVANT EXECUTION, et non par confort : `dataclasses` resout
     # les annotations via `sys.modules[cls.__module__]`. Sans cette ligne, la
     # premiere classe decoree echoue par `AttributeError` sur un module absent.
-    sys.modules[nom] = module
+    sys.modules[name] = module
     specification.loader.exec_module(module)
     return module
 
@@ -52,7 +52,7 @@ def charger_installateur() -> ModuleType:
 # ---------------------------------------------------------------------------
 
 
-def empreinte(racine: pathlib.Path) -> tuple[tuple[str, str, str, int, str], ...]:
+def empreinte(root: pathlib.Path) -> tuple[tuple[str, str, str, int, str], ...]:
     """Photographie une arborescence, de facon a rendre tout effet detectable.
 
     Pour chaque entree : chemin relatif en notation POSIX, genre, **mode**,
@@ -69,40 +69,40 @@ def empreinte(racine: pathlib.Path) -> tuple[tuple[str, str, str, int, str], ...
     pour inchange.
     """
     entrees: list[tuple[str, str, str, int, str]] = []
-    for repertoire, sous_repertoires, fichiers in os.walk(racine, followlinks=False):
-        base = pathlib.Path(repertoire)
-        for nom in list(sous_repertoires) + list(fichiers):
-            chemin = base / nom
-            relatif = chemin.relative_to(racine).as_posix()
-            if chemin.is_symlink():
-                cible = os.readlink(chemin)
-                entrees.append((relatif, "lien", "-", len(cible), cible))
+    for directory, sous_repertoires, fichiers in os.walk(root, followlinks=False):
+        base = pathlib.Path(directory)
+        for name in list(sous_repertoires) + list(fichiers):
+            path = base / name
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                target = os.readlink(path)
+                entrees.append((relative, "link", "-", len(target), target))
                 continue
-            mode = oct(chemin.stat().st_mode & 0o7777)
-            if chemin.is_dir():
-                entrees.append((relatif, "repertoire", mode, 0, ""))
+            mode = oct(path.stat().st_mode & 0o7777)
+            if path.is_dir():
+                entrees.append((relative, "directory", mode, 0, ""))
             else:
-                donnees = chemin.read_bytes()
+                donnees = path.read_bytes()
                 entrees.append(
-                    (relatif, "fichier", mode, len(donnees),
+                    (relative, "file", mode, len(donnees),
                      hashlib.sha256(donnees).hexdigest())
                 )
     return tuple(sorted(entrees))
 
 
-def contenus(racine: pathlib.Path) -> dict[str, str]:
+def contenus(root: pathlib.Path) -> dict[str, str]:
     """Empreintes des seuls CONTENUS, sans metadonnee ni genre.
 
     Utile la ou le contrat distingue explicitement les deux : le contenu de la
     configuration et du secret est souverain, leurs metadonnees ne le sont pas.
     """
     return {
-        entree[0]: entree[4] for entree in empreinte(racine) if entree[1] == "fichier"
+        entry[0]: entry[4] for entry in empreinte(root) if entry[1] == "file"
     }
 
 
 # ---------------------------------------------------------------------------
-# Racine systeme de reference
+# Root systeme de reference
 # ---------------------------------------------------------------------------
 
 
@@ -113,9 +113,9 @@ def racine_systeme_factice(base: pathlib.Path) -> pathlib.Path:
     l'argument nomme prevu a cet effet, qui n'est expose par aucune option de
     ligne de commande. Le sous-repertoire `opt` sert a construire l'alias `..`.
     """
-    racine = base / "racine_systeme_factice"
-    (racine / "opt").mkdir(parents=True, exist_ok=True)
-    return racine
+    root = base / "racine_systeme_factice"
+    (root / "opt").mkdir(parents=True, exist_ok=True)
+    return root
 
 
 # ---------------------------------------------------------------------------
@@ -137,11 +137,11 @@ class DoubleVenv:
 
     def __init__(
         self,
-        racine: pathlib.Path,
+        root: pathlib.Path,
         echouer: bool = False,
         squelette: bool = True,
     ) -> None:
-        self.racine = racine
+        self.root = root
         self.echouer = echouer
         self.squelette = squelette
         self.appels: list[tuple[pathlib.Path, pathlib.Path]] = []
@@ -151,13 +151,13 @@ class DoubleVenv:
 
     def __call__(self, venv: pathlib.Path, checkout: pathlib.Path) -> None:
         self.appels.append((venv, checkout))
-        self.empreinte_a_l_appel = empreinte(self.racine)
-        self.contenus_a_l_appel = contenus(self.racine)
+        self.empreinte_a_l_appel = empreinte(self.root)
+        self.contenus_a_l_appel = contenus(self.root)
         # Lire le `umask` impose de le poser : on le remet aussitot. C'est la
         # seule facon d'observer §8.3ter au moment precis ou il doit s'appliquer.
-        courant = os.umask(0)
-        os.umask(courant)
-        self.umask_a_l_appel = courant
+        current_step = os.umask(0)
+        os.umask(current_step)
+        self.umask_a_l_appel = current_step
         if self.echouer:
             raise RuntimeError("construction du venv en echec (simulee)")
         if self.squelette:
@@ -181,12 +181,12 @@ class DoubleActes:
     def __init__(self) -> None:
         self.lots: list[tuple[object, ...]] = []
 
-    def __call__(self, actes, racine: pathlib.Path) -> None:
-        self.lots.append(tuple(actes))
+    def __call__(self, acts, root: pathlib.Path) -> None:
+        self.lots.append(tuple(acts))
 
     @property
     def appliques(self) -> tuple:
-        return tuple(acte for lot in self.lots for acte in lot)
+        return tuple(act for lot in self.lots for act in lot)
 
 
 # ---------------------------------------------------------------------------
@@ -212,16 +212,16 @@ def interdire_les_actes_systeme(monkeypatch) -> None:
     la substitution : la neutralisation couvre ce qui existe sur la plateforme
     courante, et ne pretend pas couvrir davantage.
     """
-    for cible, nom in _ACTES_SYSTEME_INTERDITS:
-        if getattr(cible, nom, None) is None:
+    for target, name in _ACTES_SYSTEME_INTERDITS:
+        if getattr(target, name, None) is None:
             continue
 
-        def _interdit(*_args, _nom=nom, **_kwargs):
+        def _interdit(*_args, _nom=name, **_kwargs):
             raise AssertionError(
                 f"acte systeme interdit en mode synthetique : {_nom} a ete appele"
             )
 
-        monkeypatch.setattr(cible, nom, _interdit, raising=False)
+        monkeypatch.setattr(target, name, _interdit, raising=False)
 
 
 def interdire_toute_ecriture(monkeypatch) -> None:
@@ -230,7 +230,7 @@ def interdire_toute_ecriture(monkeypatch) -> None:
     Utilise la ou le contrat exige qu'aucun effet ne soit produit : un refus de
     precondition ne doit atteindre aucune de ces primitives.
     """
-    for cible, nom in (
+    for target, name in (
         (os, "mkdir"), (os, "makedirs"), (os, "remove"), (os, "unlink"),
         (os, "rmdir"), (os, "rename"), (os, "replace"), (os, "symlink"),
         (os, "chmod"), (os, "chown"),
@@ -241,23 +241,23 @@ def interdire_toute_ecriture(monkeypatch) -> None:
         (pathlib.Path, "symlink_to"), (pathlib.Path, "write_text"),
         (pathlib.Path, "write_bytes"), (pathlib.Path, "chmod"),
     ):
-        if getattr(cible, nom, None) is None:
+        if getattr(target, name, None) is None:
             continue
 
-        def _interdit(*_args, _nom=nom, **_kwargs):
+        def _interdit(*_args, _nom=name, **_kwargs):
             raise AssertionError(f"effet reel interdit sur ce chemin : {_nom} appele")
 
-        monkeypatch.setattr(cible, nom, _interdit, raising=False)
+        monkeypatch.setattr(target, name, _interdit, raising=False)
 
 
 class EspionProcessus:
     """Enregistre tout lancement de processus au lieu de l'executer."""
 
     def __init__(self) -> None:
-        self.commandes: list[list[str]] = []
+        self.cmds: list[list[str]] = []
 
     def run(self, args, *_reste, **_kwargs):
-        self.commandes.append([str(a) for a in args])
+        self.cmds.append([str(a) for a in args])
 
         class _Termine:
             returncode = 0
@@ -268,7 +268,7 @@ class EspionProcessus:
 
     @property
     def executables(self) -> set[str]:
-        return {commande[0] for commande in self.commandes if commande}
+        return {cmd[0] for cmd in self.cmds if cmd}
 
 
 def espionner_les_processus(monkeypatch) -> EspionProcessus:
@@ -279,8 +279,8 @@ def espionner_les_processus(monkeypatch) -> EspionProcessus:
     def _interdit(*_args, **_kwargs):
         raise AssertionError("primitive de lancement de processus interdite")
 
-    for nom in ("call", "check_call", "check_output", "Popen"):
-        monkeypatch.setattr(subprocess_module(), nom, _interdit, raising=False)
+    for name in ("call", "check_call", "check_output", "Popen"):
+        monkeypatch.setattr(subprocess_module(), name, _interdit, raising=False)
     monkeypatch.setattr(os, "system", _interdit, raising=False)
     return espion
 
@@ -302,14 +302,14 @@ class UmaskDouble:
     """
 
     def __init__(self, initial: int) -> None:
-        self.valeur = initial
+        self.value = initial
         self.poses: list[int] = []
 
     def __call__(self, nouveau: int) -> int:
         self.poses.append(nouveau)
-        ancien = self.valeur
-        self.valeur = nouveau
-        return ancien
+        previous = self.value
+        self.value = nouveau
+        return previous
 
 
 def umask_fidele() -> bool:
@@ -326,11 +326,11 @@ def liens_symboliques_disponibles(base: pathlib.Path) -> bool:
     machine de developpement n'accorde pas necessairement. Les tests qui en
     dependent sont alors ecartes explicitement, jamais silencieusement.
     """
-    cible = base / "_sonde_cible"
-    cible.mkdir(exist_ok=True)
+    target = base / "_sonde_cible"
+    target.mkdir(exist_ok=True)
     sonde = base / "_sonde_lien"
     try:
-        os.symlink(cible, sonde, target_is_directory=True)
+        os.symlink(target, sonde, target_is_directory=True)
     except (OSError, NotImplementedError, AttributeError):
         return False
     try:

@@ -55,7 +55,7 @@ class ConnectionState:
     """
 
     def __init__(self) -> None:
-        self._verrou = threading.Lock()
+        self._guard = threading.Lock()
         self._connected = False
         self._recovery_pending = False
 
@@ -71,7 +71,7 @@ class ConnectionState:
         deux notifications de connexion successives ne produisent donc qu'une
         seule reprise.
         """
-        with self._verrou:
+        with self._guard:
             if connected:
                 if not self._connected:
                     self._connected = True
@@ -95,7 +95,7 @@ class ConnectionState:
         l'instant ou elle survient. Un echec d'etablissement fait donc retomber
         l'etat, et une reussite ulterieure constitue bien une transition.
         """
-        with self._verrou:
+        with self._guard:
             self._connected = True
             self._recovery_pending = False
 
@@ -106,7 +106,7 @@ class ConnectionState:
         de deconnexion : la surete de l'arret ne doit dependre d'aucun rappel
         que le transport n'est pas tenu d'emettre.
         """
-        with self._verrou:
+        with self._guard:
             self._recovery_pending = False
 
     # -- consommation, fil metier uniquement ---------------------------------
@@ -118,7 +118,7 @@ class ConnectionState:
         courant est toujours connecte. Dans tout autre cas, rend `False` sans
         rien modifier.
         """
-        with self._verrou:
+        with self._guard:
             if self._recovery_pending and self._connected:
                 self._recovery_pending = False
                 return True
@@ -133,5 +133,5 @@ class ConnectionState:
         Aucun code de production ne lit cette propriete : la reprise se decide
         par `consume_recovery()`, jamais par interrogation repetee d'un etat.
         """
-        with self._verrou:
+        with self._guard:
             return self._connected

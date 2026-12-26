@@ -123,7 +123,7 @@ def normalize_prefix(value: str) -> str:
             f"le prefixe doit etre une chaine, recu {type(value).__name__}"
         )
 
-    _reject_forbidden(value, "prefixe")
+    _reject_forbidden(value, "prefix")
 
     # Un unique passage retire les barres de bordure ET reduit les barres
     # consecutives : les segments vides sont simplement ecartes.

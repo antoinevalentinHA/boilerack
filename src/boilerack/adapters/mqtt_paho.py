@@ -155,7 +155,7 @@ class PahoMqttClient:
         # entree par topic, ordre d'INSERTION preserve, et une redeclaration de
         # QoS met la valeur a jour SANS deplacer la cle. Aucune structure
         # dediee, aucun registre public.
-        self._souscriptions: dict[str, int] = {}
+        self._subscription_registry: dict[str, int] = {}
 
         self._client: PahoLike = client if client is not None else self._build_client(config)
         # Cablage des callbacks Paho v2.
@@ -234,11 +234,11 @@ class PahoMqttClient:
         demande deux fois — mais ne cree pas de seconde entree.
         """
         with self._lock:
-            self._souscriptions[topic] = qos
+            self._subscription_registry[topic] = qos
         # Hors verrou : W0 §14 interdit toute emission vers Paho sous verrou.
         self._client.subscribe(topic, qos)
 
-    def _restaurer_souscriptions(self) -> None:
+    def _restore_subscriptions(self) -> None:
         """Reemet toutes les souscriptions enregistrees (W0 §8).
 
         Opere sur un INSTANTANE pris sous verrou, jamais sur la structure
@@ -252,8 +252,8 @@ class PahoMqttClient:
         « souscriptions restaurees » (W0 §11.2).
         """
         with self._lock:
-            instantane = tuple(self._souscriptions.items())
-        for topic, qos in instantane:
+            instant = tuple(self._subscription_registry.items())
+        for topic, qos in instant:
             try:
                 self._client.subscribe(topic, qos)
             except Exception as exc:
@@ -387,10 +387,10 @@ class PahoMqttClient:
         reason_code: object,
         properties: object = None,
     ) -> None:
-        etabli = _reason_is_success(reason_code)
+        established = _reason_is_success(reason_code)
         with self._lock:
-            self._connected = etabli
-        if etabli:
+            self._connected = established
+        if established:
             logger.info("connexion MQTT etablie")
         else:
             # C11 : un CONNACK en echec n'est JAMAIS une connexion etablie. Le
@@ -400,13 +400,13 @@ class PahoMqttClient:
             logger.warning("echec de connexion MQTT reason=%s", reason_code)
         # Notification HORS VERROU : aucun rappel externe n'est appele sous
         # verrou, invariant deja pose par ce module.
-        self._notifier(etabli)
-        if etabli:
+        self._emit_line(established)
+        if established:
             # W0 §9 : la restauration vient APRES la notification de presence.
             # Cet ordre est normatif — la notification n'echoue pas, la
             # restauration le peut : C11 ne doit jamais dependre de W0. Un
             # CONNACK en echec ne restaure rien (W0 §8).
-            self._restaurer_souscriptions()
+            self._restore_subscriptions()
 
     def _on_disconnect(
         self,
@@ -420,9 +420,9 @@ class PahoMqttClient:
         with self._lock:
             self._connected = False
         logger.warning("deconnexion MQTT reason=%s", reason_code)
-        self._notifier(False)
+        self._emit_line(False)
 
-    def _notifier(self, connected: bool) -> None:
+    def _emit_line(self, connected: bool) -> None:
         """Transmet une transition au rappel enregistre, sans jamais laisser filer.
 
         Une exception du rappel serait relancee par Paho dans sa boucle reseau —

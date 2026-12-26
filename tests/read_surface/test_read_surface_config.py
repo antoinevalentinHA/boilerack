@@ -34,21 +34,21 @@ def test_defauts_contractuels_des_cadences() -> None:
     assert config.heartbeat_enabled is True
 
 
-@pytest.mark.parametrize("periode", [1, 30, 90, 3600])
-def test_periode_snapshot_valide(periode: int) -> None:
-    assert ReadSurfaceConfig(snapshot_period_s=periode).snapshot_period_s == periode
+@pytest.mark.parametrize("period", [1, 30, 90, 3600])
+def test_periode_snapshot_valide(period: int) -> None:
+    assert ReadSurfaceConfig(snapshot_period_s=period).snapshot_period_s == period
 
 
-@pytest.mark.parametrize("periode", [True, False, 30.0, "30", None])
-def test_periode_snapshot_non_entiere_refusee(periode: object) -> None:
+@pytest.mark.parametrize("period", [True, False, 30.0, "30", None])
+def test_periode_snapshot_non_entiere_refusee(period: object) -> None:
     with pytest.raises(ValueError, match="snapshot_period_s doit etre un entier"):
-        ReadSurfaceConfig(snapshot_period_s=periode)  # type: ignore[arg-type]
+        ReadSurfaceConfig(snapshot_period_s=period)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("periode", [0, -1, -30])
-def test_periode_snapshot_non_positive_refusee(periode: int) -> None:
+@pytest.mark.parametrize("period", [0, -1, -30])
+def test_periode_snapshot_non_positive_refusee(period: int) -> None:
     with pytest.raises(ValueError, match="strictement positif"):
-        ReadSurfaceConfig(snapshot_period_s=periode)
+        ReadSurfaceConfig(snapshot_period_s=period)
 
 
 def test_heartbeat_desactivable() -> None:
@@ -58,21 +58,21 @@ def test_heartbeat_desactivable() -> None:
     assert config.heartbeat_enabled is False
 
 
-@pytest.mark.parametrize("periode", [1, 30, 60])
-def test_heartbeat_periode_positive_acceptee(periode: int) -> None:
-    assert ReadSurfaceConfig(heartbeat_period_s=periode).heartbeat_period_s == periode
+@pytest.mark.parametrize("period", [1, 30, 60])
+def test_heartbeat_periode_positive_acceptee(period: int) -> None:
+    assert ReadSurfaceConfig(heartbeat_period_s=period).heartbeat_period_s == period
 
 
-@pytest.mark.parametrize("periode", [True, False, 30.0, "30"])
-def test_heartbeat_non_entier_refuse(periode: object) -> None:
+@pytest.mark.parametrize("period", [True, False, 30.0, "30"])
+def test_heartbeat_non_entier_refuse(period: object) -> None:
     with pytest.raises(ValueError, match="heartbeat_period_s doit etre un entier"):
-        ReadSurfaceConfig(heartbeat_period_s=periode)  # type: ignore[arg-type]
+        ReadSurfaceConfig(heartbeat_period_s=period)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("periode", [0, -1])
-def test_heartbeat_non_positif_refuse(periode: int) -> None:
+@pytest.mark.parametrize("period", [0, -1])
+def test_heartbeat_non_positif_refuse(period: int) -> None:
     with pytest.raises(ValueError, match="strictement positif"):
-        ReadSurfaceConfig(heartbeat_period_s=periode)
+        ReadSurfaceConfig(heartbeat_period_s=period)
 
 
 def test_borne_haute_du_snapshot_non_verifiee_ici() -> None:
@@ -91,11 +91,11 @@ def test_gelee() -> None:
 
 
 @pytest.mark.parametrize(
-    "entree", ["boiler", "boiler/", "/boiler", "/boiler/", "maison//boiler", "a/b/c"]
+    "entry", ["boiler", "boiler/", "/boiler", "/boiler/", "maison//boiler", "a/b/c"]
 )
-def test_forme_normalisee_seule_conservee(entree: str) -> None:
+def test_forme_normalisee_seule_conservee(entry: str) -> None:
     """La configuration delegue : le resultat est exactement `normalize_prefix`."""
-    assert ReadSurfaceConfig(prefix=entree).prefix == normalize_prefix(entree)
+    assert ReadSurfaceConfig(prefix=entry).prefix == normalize_prefix(entry)
 
 
 def test_barres_de_bordure_retirees() -> None:
@@ -115,11 +115,11 @@ def test_normalisation_idempotente() -> None:
     assert ReadSurfaceConfig(prefix=une_fois).prefix == une_fois
 
 
-@pytest.mark.parametrize("entree", ["", "/", "boiler+", "boiler#", "$SYS", "\x00", 42])
-def test_rejet_a_la_construction(entree: object) -> None:
+@pytest.mark.parametrize("entry", ["", "/", "boiler+", "boiler#", "$SYS", "\x00", 42])
+def test_rejet_a_la_construction(entry: object) -> None:
     """§3.3 : « Le rejet **MUST** survenir a la construction de la configuration »."""
     with pytest.raises(InvalidMqttTopic):
-        ReadSurfaceConfig(prefix=entree)  # type: ignore[arg-type]
+        ReadSurfaceConfig(prefix=entry)  # type: ignore[arg-type]
 
 
 def test_aucun_topic_complet_stocke() -> None:

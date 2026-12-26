@@ -71,11 +71,11 @@ __all__ = [
 #: §9.3 borne la levee de `OK` a cette chaine et a elle seule : « `raw` portant
 #: une AUTRE chaine — quelle qu'elle soit, et quelque "positive" qu'elle
 #: paraisse — n'est PAS cette signature ».
-_RAW_SUCCES: Final = "OK"
+_RAW_SUCCESS: Final = "OK"
 
 #: Longueur maximale d'un extrait de diagnostic place dans `detail`. W4-A §17
 #: autorise un extrait BORNE, jamais la sortie entiere.
-_EXTRAIT_MAX: Final = 200
+_EXCERPT_MAX: Final = 200
 
 
 class UnrenderableValue(ValueError):
@@ -138,7 +138,7 @@ class VclientWriteInvocation:
         self._config = config
 
     def build(self, command: str, value: float) -> Invocation:
-        self._refuser_espace_interne(command)
+        self._reject_inner_space(command)
         argument = f"{command} {self.render(value)}"
         # Ordre repris de la ligne REELLEMENT executee le 22 aout 2026, consignee
         # dans `03-ecriture-json.meta` : `-J` precede `-h` et `-p`. Le lecteur
@@ -156,7 +156,7 @@ class VclientWriteInvocation:
         return Invocation(args=args, echo=argument)
 
     @staticmethod
-    def _refuser_espace_interne(command: str) -> None:
+    def _reject_inner_space(command: str) -> None:
         """Refuse un nom porteur d'espacement INTERNE — garde propre a l'ecriture.
 
         Le lecteur autorise les espaces internes, et il le peut : son `-c` porte
@@ -172,7 +172,7 @@ class VclientWriteInvocation:
         `VClientCliReader._validate_command` reste inchange, les besoins de
         l'ecriture n'ayant pas a elargir les regles de la lecture.
         """
-        if any(caractere.isspace() for caractere in command):
+        if any(char.isspace() for char in command):
             raise UnrenderableValue(
                 "un nom de commande porteur d'espacement interne inserait un mot "
                 f"supplementaire dans l'argument de -c : {command!r}"
@@ -224,12 +224,12 @@ class VclientWriteInvocation:
             raise UnrenderableValue(
                 f"valeur non numerique ({type(value).__name__}) : {value!r}"
             )
-        nombre = float(value)
-        if not math.isfinite(nombre):
+        quantity = float(value)
+        if not math.isfinite(quantity):
             raise UnrenderableValue(f"valeur non finie : {value!r}")
-        if not nombre.is_integer():
-            return format_scalar(nombre).decode("ascii")
-        return str(int(nombre))
+        if not quantity.is_integer():
+            return format_scalar(quantity).decode("ascii")
+        return str(int(quantity))
 
 
 class VClientCli(VClientCliReader):
@@ -290,7 +290,7 @@ class VClientCli(VClientCliReader):
             # et le coeur tranchera par relecture.
             return WriteResult(
                 status=TransportStatus.TRANSPORT_ERROR,
-                detail=f"invocation non fabricable ({self._borner(str(exc))})",
+                detail=f"invocation non fabricable ({self._truncate(str(exc))})",
             )
         except (TypeError, ValueError) as exc:
             # Une entree que la fabrique n'a pas su qualifier — type inattendu,
@@ -302,18 +302,18 @@ class VClientCli(VClientCliReader):
                 status=TransportStatus.TRANSPORT_ERROR,
                 detail=(
                     f"invocation non fabricable ({type(exc).__name__}: "
-                    f"{self._borner(str(exc))})"
+                    f"{self._truncate(str(exc))})"
                 ),
             )
 
         # MESURE — autour de la SEULE invocation, et de rien d'autre. Le budget
         # de temps n'est pas touche : `write_timeout_s` garde sa valeur et son
         # effet, et la mesure ne l'influence en aucune facon.
-        debut = self._clock.monotonic()
+        started_at = self._clock.monotonic()
         result = self._runner.run(
             invocation.args, timeout=self._config.write_timeout_s
         )
-        duree = self._clock.monotonic() - debut
+        span = self._clock.monotonic() - started_at
 
         # La classification est calculee D'ABORD, sans connaitre l'observation,
         # puis l'observation lui est attachee. La table fermee de W4-A §9 ne voit
@@ -324,12 +324,12 @@ class VClientCli(VClientCliReader):
             stdout=result.stdout,
             stderr=result.stderr,
             returncode=result.returncode,
-            duration_s=duree,
+            duration_s=span,
         )
-        self._consigner(observation)
+        self._record_evidence(observation)
         return replace(verdict, observation=observation)
 
-    def _consigner(self, observation: WriteObservation) -> None:
+    def _record_evidence(self, observation: WriteObservation) -> None:
         """Remet l'observation au puits de preuve, s'il y en a un.
 
         INERTE PAR DEFAUT — `g2-sortie-preuve-transport.md` §5.1, clause 1.
@@ -357,7 +357,7 @@ class VClientCli(VClientCliReader):
 
     # -- Classification -------------------------------------------------------
 
-    def _classify_write(self, echo_attendu: str, result: ProcessResult) -> WriteResult:
+    def _classify_write(self, expected_echo: str, result: ProcessResult) -> WriteResult:
         """Table FERMEE de W4-A §9, augmentee de la seule levee de §9.3.
 
         Ordre du plus certain au plus incertain, repris du chemin de lecture.
@@ -388,20 +388,20 @@ class VClientCli(VClientCliReader):
                 detail="stdout non decodable en UTF-8",
             )
         try:
-            stderr_texte = result.stderr.decode("utf-8")
+            stderr_text = result.stderr.decode("utf-8")
         except UnicodeDecodeError:
-            stderr_texte = "<stderr non decodable>"
+            stderr_text = "<stderr non decodable>"
 
         # 4. Structure. Un echo qui ne correspond pas est une sortie
         #    inexploitable, pas un echec typé : on ne saurait pas de quelle
         #    invocation elle parle.
-        objet, echec = self._extract_write_object(echo_attendu, stdout)
-        if echec is not None:
+        thing, failure = self._extract_write_object(expected_echo, stdout)
+        if failure is not None:
             return WriteResult(
                 status=TransportStatus.UNUSABLE_OUTPUT,
-                detail=self._diagnostic(echec, stdout, stderr_texte),
+                detail=self._diagnostic(failure, stdout, stderr_text),
             )
-        assert objet is not None
+        assert thing is not None
 
         # 5. LA signature de succes, litteralement (W4-A §9.3). Quatre conditions
         #    conjointes, et rien d'autre.
@@ -413,8 +413,8 @@ class VClientCli(VClientCliReader):
         if (
             result.returncode == 0
             and result.stderr == b""
-            and objet["error"] == ""
-            and objet["raw"] == _RAW_SUCCES
+            and thing["error"] == ""
+            and thing["raw"] == _RAW_SUCCESS
         ):
             return WriteResult(
                 status=TransportStatus.OK,
@@ -428,10 +428,10 @@ class VClientCli(VClientCliReader):
             status=TransportStatus.TRANSPORT_ERROR,
             detail=self._diagnostic(
                 f"signature non caracterisee (rc={result.returncode}, "
-                f"raw={self._borner(repr(objet['raw']))}, "
-                f"error={self._borner(repr(objet['error']))})",
+                f"raw={self._truncate(repr(thing['raw']))}, "
+                f"error={self._truncate(repr(thing['error']))})",
                 stdout,
-                stderr_texte,
+                stderr_text,
             ),
         )
 
@@ -439,7 +439,7 @@ class VClientCli(VClientCliReader):
 
     @staticmethod
     def _extract_write_object(
-        echo_attendu: str, stdout: str
+        expected_echo: str, stdout: str
     ) -> tuple[dict[str, Any] | None, str | None]:
         """Rend l'objet utile, ou la raison pour laquelle la sortie est inexploitable.
 
@@ -452,32 +452,32 @@ class VClientCli(VClientCliReader):
             l'invocation complete, pas le nom.
         """
         try:
-            charge = json.loads(stdout)
+            body = json.loads(stdout)
         except (json.JSONDecodeError, ValueError):
             return None, "JSON invalide"
 
-        if not isinstance(charge, list):
-            return None, f"racine JSON non liste ({type(charge).__name__})"
-        if len(charge) == 0:
+        if not isinstance(body, list):
+            return None, f"racine JSON non liste ({type(body).__name__})"
+        if len(body) == 0:
             return None, "liste JSON vide"
-        if len(charge) > 1:
-            return None, f"reponse ambigue : {len(charge)} objets pour une ecriture unique"
+        if len(body) > 1:
+            return None, f"reponse ambigue : {len(body)} objets pour une ecriture unique"
 
-        objet = charge[0]
-        if not isinstance(objet, dict):
-            return None, f"element JSON non objet ({type(objet).__name__})"
+        thing = body[0]
+        if not isinstance(thing, dict):
+            return None, f"element JSON non objet ({type(thing).__name__})"
 
-        manquants = [c for c in ("command", "value", "raw", "error") if c not in objet]
-        if manquants:
-            return None, f"champs manquants : {', '.join(manquants)}"
+        missing_files = [c for c in ("command", "value", "raw", "error") if c not in thing]
+        if missing_files:
+            return None, f"champs manquants : {', '.join(missing_files)}"
 
-        if not isinstance(objet["command"], str):
+        if not isinstance(thing["command"], str):
             return None, "champ command non textuel"
-        if echo_attendu and objet["command"] != echo_attendu:
+        if expected_echo and thing["command"] != expected_echo:
             return None, (
-                f"echo inattendu : {objet['command']!r} au lieu de {echo_attendu!r}"
+                f"echo inattendu : {thing['command']!r} au lieu de {expected_echo!r}"
             )
-        if not isinstance(objet["error"], str):
+        if not isinstance(thing["error"], str):
             return None, "champ error non textuel"
 
         # `value` doit etre NUMERIQUE. Ce n'est pas une lecture de sa grandeur :
@@ -487,11 +487,11 @@ class VClientCli(VClientCliReader):
         # une sous-classe de `int`.
         #
         # La grandeur, elle, reste ignoree — voir la classification.
-        valeur = objet["value"]
-        if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
-            return None, f"champ value non numerique ({type(valeur).__name__})"
+        value = thing["value"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None, f"champ value non numerique ({type(value).__name__})"
 
-        return objet, None
+        return thing, None
 
     # -- Diagnostic -------------------------------------------------------------
 
@@ -522,7 +522,7 @@ class VClientCli(VClientCliReader):
         CE QUI N'A PAS CHANGE, ET C'EST L'ESSENTIEL
             « Ce qui reste utile a l'execution est un diagnostic, et un
             diagnostic se borne. » Cette phrase reste vraie. `detail` demeure
-            BORNE, par `_borner`, et ce n'est pas par lui que passe la sortie
+            BORNE, par `_truncate`, et ce n'est pas par lui que passe la sortie
             integrale.
 
             La taxonomie `TransportStatus` n'est pas touchee non plus :
@@ -533,17 +533,17 @@ class VClientCli(VClientCliReader):
             Dans `WriteObservation`, rendue par `write()`. Jamais journalisee,
             jamais retenue, jamais publiee. Voir sa docstring.
         """
-        morceaux = [message]
-        extrait_out = stdout.strip()
-        if extrait_out:
-            morceaux.append(f"stdout: {VClientCli._borner(extrait_out)}")
-        extrait_err = stderr.strip()
-        if extrait_err:
-            morceaux.append(f"stderr: {VClientCli._borner(extrait_err)}")
-        return " | ".join(morceaux)
+        pieces = [message]
+        excerpt_out = stdout.strip()
+        if excerpt_out:
+            pieces.append(f"stdout: {VClientCli._truncate(excerpt_out)}")
+        excerpt_err = stderr.strip()
+        if excerpt_err:
+            pieces.append(f"stderr: {VClientCli._truncate(excerpt_err)}")
+        return " | ".join(pieces)
 
     @staticmethod
-    def _borner(fragment: str) -> str:
+    def _truncate(fragment: str) -> str:
         """Tronque un fragment de diagnostic a la borne contractuelle.
 
         UNE SEULE politique de bornage, appliquee a TOUT fragment de provenance
@@ -552,6 +552,6 @@ class VClientCli(VClientCliReader):
         composer dans un message est ce qui rend `detail` reellement borne, et
         non seulement borne par endroits.
         """
-        if len(fragment) <= _EXTRAIT_MAX:
+        if len(fragment) <= _EXCERPT_MAX:
             return fragment
-        return fragment[:_EXTRAIT_MAX] + "…"
+        return fragment[:_EXCERPT_MAX] + "…"

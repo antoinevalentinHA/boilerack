@@ -84,14 +84,14 @@ def _unite() -> configparser.ConfigParser:
     return _analyser(_UNITE.read_text(encoding="utf-8"))
 
 
-def _duree_en_secondes(valeur: str) -> float:
+def _duree_en_secondes(value: str) -> float:
     """Convertit une duree systemd simple en secondes.
 
     Couvre les seules formes que le gabarit contracte : un nombre nu, ou un
     nombre suffixe de `s`, `min` ou `h`. Toute autre forme est refusee plutot
     qu'interpretee au jugé.
     """
-    texte = valeur.strip()
+    texte = value.strip()
     for suffixe, facteur in (("min", 60.0), ("h", 3600.0), ("s", 1.0)):
         if texte.endswith(suffixe):
             return float(texte[: -len(suffixe)]) * facteur
@@ -174,10 +174,10 @@ def test_les_formes_systemd_legitimes_restent_acceptees() -> None:
         "hardening en commentaire": (
             "[Install]", "# ProtectSystem=strict serait a evaluer\n[Install]"),
     }
-    for nom, (avant, apres) in variantes.items():
-        assert texte.count(avant) == 1, nom
+    for name, (avant, apres) in variantes.items():
+        assert texte.count(avant) == 1, name
         parseur = _analyser(texte.replace(avant, apres, 1))
-        assert set(parseur.sections()) == {"Unit", "Service", "Install"}, nom
+        assert set(parseur.sections()) == {"Unit", "Service", "Install"}, name
 
     # Les deux premieres variantes doivent en outre rester CONFORMES au contrat.
     inverse = _analyser(texte.replace("RestartPreventExitStatus=2 130",
@@ -248,9 +248,9 @@ def test_environment_file_exact_et_de_forme_STRICTE() -> None:
     La forme tolerante `-` ferait disparaitre le secret en silence si le chemin
     etait errone ou le fichier supprime. Elle est donc refusee.
     """
-    valeur = _unite()["Service"]["EnvironmentFile"]
-    assert valeur == _ENV
-    assert not valeur.startswith("-"), "la forme tolerante est interdite par R2"
+    value = _unite()["Service"]["EnvironmentFile"]
+    assert value == _ENV
+    assert not value.startswith("-"), "la forme tolerante est interdite par R2"
 
 
 def test_aucun_secret_dans_le_gabarit() -> None:
@@ -368,15 +368,15 @@ def boilerack_installe(tmp_path_factory) -> pathlib.Path:
         d'execution : Paho n'est pas installe ici, et aucun chemin qui en depend
         n'est exerce. C12 n'exige pas davantage.
     """
-    racine = tmp_path_factory.mktemp("venv-c12")
-    venv.create(racine, with_pip=True, clear=True)
-    binaire = "Scripts" if sysconfig.get_platform().startswith("win") else "bin"
-    python = racine / binaire / ("python.exe" if binaire == "Scripts" else "python")
+    root = tmp_path_factory.mktemp("venv-c12")
+    venv.create(root, with_pip=True, clear=True)
+    bin_dir = "Scripts" if sysconfig.get_platform().startswith("win") else "bin"
+    python = root / bin_dir / ("python.exe" if bin_dir == "Scripts" else "python")
     subprocess.run(
         [str(python), "-m", "pip", "install", "--quiet", "--no-deps", str(_RACINE)],
         check=True, capture_output=True, timeout=600,
     )
-    script = racine / binaire / ("boilerack.exe" if binaire == "Scripts" else "boilerack")
+    script = root / bin_dir / ("boilerack.exe" if bin_dir == "Scripts" else "boilerack")
     assert script.is_file(), f"le script console n'a pas ete cree : {script}"
     return script
 

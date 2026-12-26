@@ -44,11 +44,11 @@ def test_etat_initial_couvre_les_huit_roles() -> None:
 
 def test_etat_initial_de_chaque_mesure() -> None:
     """§7.3 : avant la premiere lecture, aucune valeur, aucun resultat."""
-    for etat in _initial().measurements.values():
-        assert etat.last_success_wall is None
-        assert etat.last_success_monotonic is None
-        assert etat.last_result is None
-        assert etat.has_value is False
+    for condition in _initial().measurements.values():
+        assert condition.last_success_wall is None
+        assert condition.last_success_monotonic is None
+        assert condition.last_result is None
+        assert condition.has_value is False
 
 
 def test_chaine_initiale() -> None:
@@ -111,12 +111,12 @@ def test_datetime_naif_refuse() -> None:
 
 def test_datetime_normalise_vers_utc() -> None:
     autre = timezone(timedelta(hours=2))
-    etat = MeasurementState(
+    condition = MeasurementState(
         last_success_wall=datetime(2026, 8, 2, 22, 0, 0, tzinfo=autre),
         last_success_monotonic=1.0,
     )
-    assert etat.last_success_wall == _DEBUT
-    assert etat.last_success_wall.tzinfo is timezone.utc
+    assert condition.last_success_wall == _DEBUT
+    assert condition.last_success_wall.tzinfo is timezone.utc
 
 
 @pytest.mark.parametrize("mono", [float("nan"), float("inf"), float("-inf")])
@@ -153,11 +153,11 @@ def test_aucune_valeur_scalaire_stockee() -> None:
 def test_succes_initial() -> None:
     c = _clock()
     st = record_result(_initial(), "supply_temperature", TransportStatus.OK, c)
-    etat = st.measurements["supply_temperature"]
-    assert etat.last_success_wall == _DEBUT
-    assert etat.last_success_monotonic == 1000.0
-    assert etat.last_result is TransportStatus.OK
-    assert etat.has_value is True
+    condition = st.measurements["supply_temperature"]
+    assert condition.last_success_wall == _DEBUT
+    assert condition.last_success_monotonic == 1000.0
+    assert condition.last_result is TransportStatus.OK
+    assert condition.has_value is True
 
 
 def test_succes_ulterieur_deplace_les_deux_estampilles() -> None:
@@ -165,17 +165,17 @@ def test_succes_ulterieur_deplace_les_deux_estampilles() -> None:
     st = record_result(_initial(), "supply_temperature", TransportStatus.OK, c)
     c.advance(30)
     st = record_result(st, "supply_temperature", TransportStatus.OK, c)
-    etat = st.measurements["supply_temperature"]
-    assert etat.last_success_wall == _DEBUT + timedelta(seconds=30)
-    assert etat.last_success_monotonic == 1030.0
+    condition = st.measurements["supply_temperature"]
+    assert condition.last_success_wall == _DEBUT + timedelta(seconds=30)
+    assert condition.last_success_monotonic == 1030.0
 
 
 def test_succes_ne_touche_aucune_autre_mesure() -> None:
     c = _clock()
     st = record_result(_initial(), "supply_temperature", TransportStatus.OK, c)
-    for role, etat in st.measurements.items():
+    for role, condition in st.measurements.items():
         if role != "supply_temperature":
-            assert etat.last_result is None and etat.has_value is False
+            assert condition.last_result is None and condition.has_value is False
 
 
 def test_record_result_ne_touche_pas_la_chaine() -> None:
@@ -197,28 +197,28 @@ def test_etat_source_inchange() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("statut", _ECHECS, ids=[s.name for s in _ECHECS])
-def test_echec_avant_tout_succes(statut: TransportStatus) -> None:
+@pytest.mark.parametrize("status_value", _ECHECS, ids=[s.name for s in _ECHECS])
+def test_echec_avant_tout_succes(status_value: TransportStatus) -> None:
     c = _clock()
-    st = record_result(_initial(), "supply_temperature", statut, c)
-    etat = st.measurements["supply_temperature"]
-    assert etat.last_result is statut
-    assert etat.has_value is False
-    assert etat.last_success_wall is None and etat.last_success_monotonic is None
+    st = record_result(_initial(), "supply_temperature", status_value, c)
+    condition = st.measurements["supply_temperature"]
+    assert condition.last_result is status_value
+    assert condition.has_value is False
+    assert condition.last_success_wall is None and condition.last_success_monotonic is None
 
 
-@pytest.mark.parametrize("statut", _ECHECS, ids=[s.name for s in _ECHECS])
-def test_echec_apres_succes_conserve_les_estampilles(statut: TransportStatus) -> None:
+@pytest.mark.parametrize("status_value", _ECHECS, ids=[s.name for s in _ECHECS])
+def test_echec_apres_succes_conserve_les_estampilles(status_value: TransportStatus) -> None:
     """§7.3 : un echec isole ne perime pas la derniere valeur connue."""
     c = _clock()
     st = record_result(_initial(), "supply_temperature", TransportStatus.OK, c)
     c.advance(30)
-    st = record_result(st, "supply_temperature", statut, c)
-    etat = st.measurements["supply_temperature"]
-    assert etat.last_success_wall == _DEBUT
-    assert etat.last_success_monotonic == 1000.0
-    assert etat.last_result is statut
-    assert etat.has_value is True
+    st = record_result(st, "supply_temperature", status_value, c)
+    condition = st.measurements["supply_temperature"]
+    assert condition.last_success_wall == _DEBUT
+    assert condition.last_success_monotonic == 1000.0
+    assert condition.last_result is status_value
+    assert condition.has_value is True
 
 
 def test_echec_ne_lit_pas_l_horloge() -> None:
@@ -238,10 +238,10 @@ def test_role_inconnu_refuse() -> None:
         record_result(_initial(), "inexistant", TransportStatus.OK, _clock())
 
 
-@pytest.mark.parametrize("statut", ["ok", None, 1, True])
-def test_statut_invalide_refuse(statut: object) -> None:
+@pytest.mark.parametrize("status_value", ["ok", None, 1, True])
+def test_statut_invalide_refuse(status_value: object) -> None:
     with pytest.raises(ValueError, match="TransportStatus"):
-        record_result(_initial(), "supply_temperature", statut, _clock())  # type: ignore[arg-type]
+        record_result(_initial(), "supply_temperature", status_value, _clock())  # type: ignore[arg-type]
 
 
 class _HorlogeBancale:
@@ -294,10 +294,10 @@ def test_recul_monotone_non_detectable_sur_une_autre_mesure() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _cycle(st: ReadSurfaceState, resultats: dict[str, TransportStatus], c: VirtualClock):
-    for role, statut in resultats.items():
-        st = record_result(st, role, statut, c)
-    return complete_cycle(st, resultats)
+def _cycle(st: ReadSurfaceState, outcomes: dict[str, TransportStatus], c: VirtualClock):
+    for role, status_value in outcomes.items():
+        st = record_result(st, role, status_value, c)
+    return complete_cycle(st, outcomes)
 
 
 def test_cycle_entierement_reussi() -> None:
@@ -347,7 +347,7 @@ def test_cycle_d_une_seule_mesure_reussie() -> None:
 
 
 @pytest.mark.parametrize(
-    ("melange", "attendue"),
+    ("melange", "expected_version"),
     [
         (
             (TransportStatus.UNKNOWN_COMMAND, TransportStatus.DAEMON_UNREACHABLE),
@@ -369,14 +369,14 @@ def test_cycle_d_une_seule_mesure_reussie() -> None:
     ],
 )
 def test_cause_la_plus_severe(
-    melange: tuple[TransportStatus, ...], attendue: TransportStatus
+    melange: tuple[TransportStatus, ...], expected_version: TransportStatus
 ) -> None:
     """§8.2 : daemon_unreachable > transport_error > timeout > unusable_output
     > unsupported_command."""
     c = _clock()
     roles = [s.role for s in V1_MEASUREMENTS][: len(melange)]
     st = _cycle(_initial(), dict(zip(roles, melange)), c)
-    assert st.chain_cause is attendue
+    assert st.chain_cause is expected_version
 
 
 def test_ordre_de_severite_couvre_tous_les_echecs() -> None:

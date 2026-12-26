@@ -157,11 +157,11 @@ class FakeVClient:
     def assert_all_consumed(self) -> None:
         """Echoue si des interactions programmees restent inutilisees."""
         if self._expectations:
-            restantes = ", ".join(
+            remaining = ", ".join(
                 f"{e.op} {e.command}" for e in self._expectations
             )
             raise UnconsumedExpectations(
-                f"{len(self._expectations)} interaction(s) non consommee(s) : {restantes}"
+                f"{len(self._expectations)} interaction(s) non consommee(s) : {remaining}"
             )
 
     # ------------------------------------------------------------------

@@ -23,7 +23,7 @@ from boilerack.read_surface.topics import (
 
 
 @pytest.mark.parametrize(
-    ("entree", "attendu"),
+    ("entry", "attendu"),
     [
         ("boiler", "boiler"),  # accepte tel quel
         ("boiler/", "boiler"),  # barre terminale retiree
@@ -32,8 +32,8 @@ from boilerack.read_surface.topics import (
         ("maison/boiler", "maison/boiler"),  # plusieurs niveaux acceptes
     ],
 )
-def test_normalisation_du_tableau_contractuel(entree: str, attendu: str) -> None:
-    assert normalize_prefix(entree) == attendu
+def test_normalisation_du_tableau_contractuel(entry: str, attendu: str) -> None:
+    assert normalize_prefix(entry) == attendu
 
 
 def test_prefixe_par_defaut_du_contrat_est_stable() -> None:
@@ -68,23 +68,23 @@ def test_chaine_vide_rejetee() -> None:
         normalize_prefix("")
 
 
-@pytest.mark.parametrize("entree", ["/", "//", "////"])
-def test_prefixe_uniquement_compose_de_barres_rejete(entree: str) -> None:
+@pytest.mark.parametrize("entry", ["/", "//", "////"])
+def test_prefixe_uniquement_compose_de_barres_rejete(entry: str) -> None:
     """Le prefixe EFFECTIF serait vide : meme refus que la chaine vide."""
     with pytest.raises(InvalidMqttTopic, match="espace de noms"):
-        normalize_prefix(entree)
+        normalize_prefix(entry)
 
 
 @pytest.mark.parametrize(
-    "entree", ["boiler+", "+", "maison/+/boiler", "boiler#", "#", "maison/#"]
+    "entry", ["boiler+", "+", "maison/+/boiler", "boiler#", "#", "maison/#"]
 )
-def test_jokers_mqtt_rejetes(entree: str) -> None:
+def test_jokers_mqtt_rejetes(entry: str) -> None:
     with pytest.raises(InvalidMqttTopic, match="joker"):
-        normalize_prefix(entree)
+        normalize_prefix(entry)
 
 
 @pytest.mark.parametrize(
-    "entree",
+    "entry",
     [
         "boiler\x00",  # NUL, nomme explicitement par le contrat
         "\x00",
@@ -96,15 +96,15 @@ def test_jokers_mqtt_rejetes(entree: str) -> None:
         "boiler\x9f",
     ],
 )
-def test_caracteres_de_controle_rejetes(entree: str) -> None:
+def test_caracteres_de_controle_rejetes(entry: str) -> None:
     with pytest.raises(InvalidMqttTopic, match="caractere de controle"):
-        normalize_prefix(entree)
+        normalize_prefix(entry)
 
 
-@pytest.mark.parametrize("entree", ["$SYS", "$SYS/boiler", "$"])
-def test_prefixe_commencant_par_dollar_rejete(entree: str) -> None:
+@pytest.mark.parametrize("entry", ["$SYS", "$SYS/boiler", "$"])
+def test_prefixe_commencant_par_dollar_rejete(entry: str) -> None:
     with pytest.raises(InvalidMqttTopic, match=r"\$"):
-        normalize_prefix(entree)
+        normalize_prefix(entry)
 
 
 def test_dollar_apres_normalisation_rejete() -> None:
@@ -118,10 +118,10 @@ def test_dollar_hors_tete_accepte() -> None:
     assert normalize_prefix("maison/$x") == "maison/$x"
 
 
-@pytest.mark.parametrize("entree", [None, 42, 3.5, b"boiler", ["boiler"], True])
-def test_entree_non_textuelle_rejetee(entree: object) -> None:
+@pytest.mark.parametrize("entry", [None, 42, 3.5, b"boiler", ["boiler"], True])
+def test_entree_non_textuelle_rejetee(entry: object) -> None:
     with pytest.raises(InvalidMqttTopic, match="doit etre une chaine"):
-        normalize_prefix(entree)  # type: ignore[arg-type]
+        normalize_prefix(entry)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------------------
@@ -129,10 +129,10 @@ def test_entree_non_textuelle_rejetee(entree: object) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("entree", ["mon boiler", " boiler ", "chaudiere-été", "böiler"])
-def test_espaces_et_unicode_imprimable_acceptes(entree: str) -> None:
+@pytest.mark.parametrize("entry", ["mon boiler", " boiler ", "chaudiere-été", "böiler"])
+def test_espaces_et_unicode_imprimable_acceptes(entry: str) -> None:
     """Limite assumee : §3.3 ne les mentionne pas, aucune interdiction n'est inventee."""
-    assert normalize_prefix(entree) == entree
+    assert normalize_prefix(entry) == entry
 
 
 # ---------------------------------------------------------------------------
@@ -148,12 +148,12 @@ def test_construction_normalise_le_prefixe() -> None:
     assert build_topic("/maison//boiler/", "bridge/online") == "maison/boiler/bridge/online"
 
 
-@pytest.mark.parametrize("prefixe", ["boiler", "maison/boiler", "/a/", "x//y"])
+@pytest.mark.parametrize("prefix", ["boiler", "maison/boiler", "/a/", "x//y"])
 @pytest.mark.parametrize("suffixe", V1_SUFFIXES)
-def test_suffixe_invariant_quel_que_soit_le_prefixe(prefixe: str, suffixe: str) -> None:
+def test_suffixe_invariant_quel_que_soit_le_prefixe(prefix: str, suffixe: str) -> None:
     """§3.2 : un suffixe **MUST NOT** dependre de la valeur du prefixe."""
-    topic = build_topic(prefixe, suffixe)
-    prefixe_normalise = normalize_prefix(prefixe)
+    topic = build_topic(prefix, suffixe)
+    prefixe_normalise = normalize_prefix(prefix)
     assert topic == f"{prefixe_normalise}/{suffixe}"
     assert topic[len(prefixe_normalise) + 1 :] == suffixe
 
@@ -178,7 +178,7 @@ def test_suffixes_syntaxiquement_valides(suffixe: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("suffixe", "motif"),
+    ("suffixe", "why"),
     [
         ("", "vide"),
         ("/bridge/online", "bordure"),
@@ -191,8 +191,8 @@ def test_suffixes_syntaxiquement_valides(suffixe: str) -> None:
         ("bridge/on\x1fline", "caractere de controle"),
     ],
 )
-def test_suffixes_syntaxiquement_invalides(suffixe: str, motif: str) -> None:
-    with pytest.raises(InvalidMqttTopic, match=motif):
+def test_suffixes_syntaxiquement_invalides(suffixe: str, why: str) -> None:
+    with pytest.raises(InvalidMqttTopic, match=why):
         build_topic("boiler", suffixe)
 
 
@@ -341,4 +341,4 @@ def test_module_sans_dependance_technique() -> None:
 
 def test_module_ne_depend_d_aucune_autre_partie_du_projet() -> None:
     importes = _modules_importes(topics)
-    assert not any(nom == "boilerack" for nom in importes)
+    assert not any(name == "boilerack" for name in importes)

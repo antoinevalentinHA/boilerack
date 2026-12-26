@@ -166,13 +166,13 @@ class ReadSurfaceState:
     cycle_completed: bool = False
 
     def __post_init__(self) -> None:
-        prive = dict(self.measurements)
-        for role, etat in prive.items():
+        private = dict(self.measurements)
+        for role, condition in private.items():
             if not isinstance(role, str) or role == "":
                 raise ValueError(f"role invalide dans l'etat : {role!r}")
-            if not isinstance(etat, MeasurementState):
+            if not isinstance(condition, MeasurementState):
                 raise ValueError(f"[{role}] etat attendu de type MeasurementState")
-        object.__setattr__(self, "measurements", MappingProxyType(prive))
+        object.__setattr__(self, "measurements", MappingProxyType(private))
 
         if not isinstance(self.chain_status, ChainStatus):
             raise ValueError(f"chain_status invalide : {self.chain_status!r}")
@@ -194,12 +194,12 @@ class ReadSurfaceState:
         return cls(measurements={spec.role: MeasurementState() for spec in specs})
 
     def _replace_measurement(
-        self, role: str, etat: MeasurementState
+        self, role: str, condition: MeasurementState
     ) -> "ReadSurfaceState":
-        remplace = dict(self.measurements)
-        remplace[role] = etat
+        replaced = dict(self.measurements)
+        replaced[role] = condition
         return ReadSurfaceState(
-            measurements=remplace,
+            measurements=replaced,
             chain_status=self.chain_status,
             chain_cause=self.chain_cause,
             cycle_completed=self.cycle_completed,
@@ -231,13 +231,13 @@ def record_result(
         raise ValueError(f"role inconnu de l'etat : {role!r}")
     _check_status(status, "status")
 
-    courant = state.measurements[role]
+    current_step = state.measurements[role]
     if status is not TransportStatus.OK:
         return state._replace_measurement(
             role,
             MeasurementState(
-                last_success_wall=courant.last_success_wall,
-                last_success_monotonic=courant.last_success_monotonic,
+                last_success_wall=current_step.last_success_wall,
+                last_success_monotonic=current_step.last_success_monotonic,
                 last_result=status,
             ),
         )
@@ -245,8 +245,8 @@ def record_result(
     wall = _check_aware_utc(clock.now(), "clock.now()")
     mono = _check_finite(clock.monotonic(), "clock.monotonic()")
     if (
-        courant.last_success_monotonic is not None
-        and mono < courant.last_success_monotonic
+        current_step.last_success_monotonic is not None
+        and mono < current_step.last_success_monotonic
     ):
         # Borner a zero publierait la fraicheur MAXIMALE pour une horloge
         # cassee : le pire mensonge possible. On refuse plutot que de corriger.
@@ -254,7 +254,7 @@ def record_result(
         # entre mesures differentes n'est supposee.
         raise ValueError(
             f"[{role}] l'horloge monotone recule : {mono!r} < "
-            f"{courant.last_success_monotonic!r}"
+            f"{current_step.last_success_monotonic!r}"
         )
 
     return state._replace_measurement(
@@ -303,39 +303,39 @@ def complete_cycle(
         if role not in state.measurements:
             raise ValueError(f"role inconnu de l'etat : {role!r}")
         _check_status(status, f"results[{role!r}]")
-        courant = state.measurements[role].last_result
-        if courant is not status:
+        current_step = state.measurements[role].last_result
+        if current_step is not status:
             raise ValueError(
                 f"[{role}] incoherence : le cycle annonce {status.value!r} "
-                f"alors que last_result vaut {courant.value if courant else None!r} "
+                f"alors que last_result vaut {current_step.value if current_step else None!r} "
                 "— record_result n'a pas ete appele pour cette tentative"
             )
 
-    echecs = [s for s in results.values() if s is not TransportStatus.OK]
-    succes = len(results) - len(echecs)
+    failures = [s for s in results.values() if s is not TransportStatus.OK]
+    success = len(results) - len(failures)
 
-    if succes == 0:
-        statut = ChainStatus.UNAVAILABLE
-    elif echecs:
-        statut = ChainStatus.DEGRADED
+    if success == 0:
+        status_value = ChainStatus.UNAVAILABLE
+    elif failures:
+        status_value = ChainStatus.DEGRADED
     else:
-        statut = ChainStatus.OK
+        status_value = ChainStatus.OK
 
-    cause = None if statut is ChainStatus.OK else _plus_severe(echecs)
+    cause = None if status_value is ChainStatus.OK else _most_severe(failures)
 
     return ReadSurfaceState(
         measurements=dict(state.measurements),
-        chain_status=statut,
+        chain_status=status_value,
         chain_cause=cause,
         cycle_completed=True,
     )
 
 
-def _plus_severe(echecs: Sequence[TransportStatus]) -> TransportStatus:
+def _most_severe(failures: Sequence[TransportStatus]) -> TransportStatus:
     """Statut non-`OK` le plus severe du cycle, selon l'ordre §8.2."""
-    for candidat in _SEVERITY:
-        if candidat in echecs:
-            return candidat
+    for candidate_value in _SEVERITY:
+        if candidate_value in failures:
+            return candidate_value
     # Inatteignable : `_SEVERITY` couvre les cinq valeurs non-`OK` de
     # `TransportStatus`. Un test le verifie sur l'enumeration reelle.
-    raise ValueError(f"statut d'echec hors de l'ordre de severite : {echecs!r}")
+    raise ValueError(f"statut d'echec hors de l'ordre de severite : {failures!r}")

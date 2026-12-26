@@ -88,7 +88,7 @@ def _format_ts(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime(_TS_FORMAT)
 
 
-def _age_s(etat: MeasurementState, monotonic_now: float, role: str) -> int | None:
+def _age_s(condition: MeasurementState, monotonic_now: float, role: str) -> int | None:
     """Anciennete du dernier succes, en secondes entieres.
 
     `None` avant tout succes — §6.5 : « `age_s` nul si et seulement si
@@ -103,13 +103,13 @@ def _age_s(etat: MeasurementState, monotonic_now: float, role: str) -> int | Non
     « entier ≥ 0 ». Consequence assumee : a la frontiere de fraicheur, l'age
     rapporte peut etre optimiste de moins d'une seconde.
     """
-    if etat.last_success_monotonic is None:
+    if condition.last_success_monotonic is None:
         return None
-    delta = monotonic_now - etat.last_success_monotonic
+    delta = monotonic_now - condition.last_success_monotonic
     if delta < 0:
         raise ValueError(
             f"[{role}] l'horloge monotone recule : {monotonic_now!r} < "
-            f"{etat.last_success_monotonic!r}"
+            f"{condition.last_success_monotonic!r}"
         )
     return math.floor(delta)
 
@@ -149,24 +149,24 @@ def build_snapshot(
     if not math.isfinite(monotonic_now):
         raise ValueError(f"clock.monotonic() doit etre fini : {monotonic_now!r}")
 
-    mesures: dict[str, Any] = {}
+    measured: dict[str, Any] = {}
     for spec in specs:
         if spec.role not in state.measurements:
             raise ValueError(f"role absent de l'etat : {spec.role!r}")
-        if spec.role in mesures:
+        if spec.role in measured:
             raise ValueError(f"role repete dans specs : {spec.role!r}")
-        etat = state.measurements[spec.role]
-        age = _age_s(etat, float(monotonic_now), spec.role)
-        mesures[spec.role] = {
-            "has_value": etat.has_value,
+        condition = state.measurements[spec.role]
+        age = _age_s(condition, float(monotonic_now), spec.role)
+        measured[spec.role] = {
+            "has_value": condition.has_value,
             "fresh": _fresh(age, spec.fresh_max_s),
             "last_success": (
-                _format_ts(etat.last_success_wall)
-                if etat.last_success_wall is not None
+                _format_ts(condition.last_success_wall)
+                if condition.last_success_wall is not None
                 else None
             ),
             "age_s": age,
-            "last_result": _public(etat.last_result),
+            "last_result": _public(condition.last_result),
         }
 
     return {
@@ -176,7 +176,7 @@ def build_snapshot(
             "status": state.chain_status.value,
             "cause": _public(state.chain_cause),
         },
-        "measurements": mesures,
+        "measurements": measured,
     }
 
 

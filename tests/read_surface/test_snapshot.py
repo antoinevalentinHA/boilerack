@@ -91,8 +91,8 @@ def test_aucune_valeur_scalaire_dans_le_snapshot() -> None:
     """L'instantane decrit l'ETAT DE LECTURE ; la valeur vit sur son topic."""
     c = _clock()
     snap = build_snapshot(_apres_succes(c), V1_MEASUREMENTS, c)
-    brut = snapshot_to_json(snap).decode("utf-8")
-    assert "value" not in brut.replace("has_value", "")
+    rows = snapshot_to_json(snap).decode("utf-8")
+    assert "value" not in rows.replace("has_value", "")
 
 
 def test_schema_vaut_un() -> None:
@@ -240,9 +240,9 @@ def test_seuil_propre_a_chaque_mesure() -> None:
     for role in ("supply_temperature", "dhw_setpoint"):
         st = record_result(st, role, TransportStatus.OK, c)
     c.advance(120)
-    mesures = build_snapshot(st, V1_MEASUREMENTS, c)["measurements"]
-    assert mesures["supply_temperature"]["fresh"] is False
-    assert mesures["dhw_setpoint"]["fresh"] is True
+    measured = build_snapshot(st, V1_MEASUREMENTS, c)["measurements"]
+    assert measured["supply_temperature"]["fresh"] is False
+    assert measured["dhw_setpoint"]["fresh"] is True
 
 
 def test_horloge_murale_deplacee_sans_effet_sur_l_age() -> None:
@@ -318,8 +318,8 @@ def test_horloge_murale_non_datetime_refusee() -> None:
 def test_aucune_horloge_monotone_exposee() -> None:
     """§6.4 : « Une horloge monotone **MUST NOT** etre exposee »."""
     c = _clock(monotonic_start=123456.75)
-    brut = snapshot_to_json(build_snapshot(_apres_succes(c), V1_MEASUREMENTS, c))
-    assert b"123456" not in brut
+    rows = snapshot_to_json(build_snapshot(_apres_succes(c), V1_MEASUREMENTS, c))
+    assert b"123456" not in rows
 
 
 # ---------------------------------------------------------------------------
@@ -447,14 +447,14 @@ def test_ts_a_jour_a_chaque_construction() -> None:
 
 
 def test_json_en_octets_utf8() -> None:
-    brut = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
-    assert isinstance(brut, bytes)
-    assert json.loads(brut.decode("utf-8"))["schema"] == 1
+    rows = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
+    assert isinstance(rows, bytes)
+    assert json.loads(rows.decode("utf-8"))["schema"] == 1
 
 
 def test_json_compact() -> None:
-    brut = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
-    assert b", " not in brut and b": " not in brut
+    rows = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
+    assert b", " not in rows and b": " not in rows
 
 
 def test_json_deterministe_et_trie() -> None:

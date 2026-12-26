@@ -97,8 +97,8 @@ _TS_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 
 #: Messages des groupes d'erreurs. Non contractuels : seule importe la
 #: preservation des exceptions d'origine.
-_ARRET_ECHOUE: Final = "echec de l'arret propre MQTT"
-_CYCLE_ECHOUE: Final = "echecs de publication MQTT pendant le cycle"
+_STOP_FAILED: Final = "echec de l'arret propre MQTT"
+_CYCLE_FAILED: Final = "echecs de publication MQTT pendant le cycle"
 
 
 class MeasurementReader(Protocol):
@@ -266,11 +266,11 @@ class ReadSurfacePublisher:
         self._publish(self._online_topic, _ONLINE)
         self._publish(self._status_topic, self._snapshot_bytes())
 
-        maintenant = self._clock.monotonic()
-        self._next_due = {spec.role: maintenant for spec in self._specs}
-        self._next_snapshot_due = maintenant + self._config.snapshot_period_s
+        now_mono = self._clock.monotonic()
+        self._next_due = {spec.role: now_mono for spec in self._specs}
+        self._next_snapshot_due = now_mono + self._config.snapshot_period_s
         self._next_heartbeat_due = (
-            maintenant + self._config.heartbeat_period_s
+            now_mono + self._config.heartbeat_period_s
             if self._config.heartbeat_period_s is not None
             else None
         )
@@ -328,21 +328,21 @@ class ReadSurfacePublisher:
         # volontaire, et la surete de l'arret ne doit dependre d'aucun rappel.
         self._connection.disarm()
 
-        annonce: Exception | None = None
+        announcement: Exception | None = None
         try:
             self._publish(self._online_topic, _OFFLINE)
         except Exception as exc:  # large mais non aveugle : conservee, jamais absorbee
-            annonce = exc
+            announcement = exc
 
         try:
             self._mqtt.disconnect()
         except Exception as exc:
-            if annonce is not None:
-                raise ExceptionGroup(_ARRET_ECHOUE, [annonce, exc]) from None
+            if announcement is not None:
+                raise ExceptionGroup(_STOP_FAILED, [announcement, exc]) from None
             raise
 
-        if annonce is not None:
-            raise annonce
+        if announcement is not None:
+            raise announcement
 
     # -- echeances -----------------------------------------------------------
 
@@ -355,27 +355,27 @@ class ReadSurfacePublisher:
         Leve avant `start()` : aucune echeance n'existe tant que la session n'a
         pas commence.
         """
-        self._exiger_demarre("due_at()")
-        echeances = list(self._next_due.values())
+        self._require_started("due_at()")
+        deadlines = list(self._next_due.values())
         if self._next_snapshot_due is not None:
-            echeances.append(self._next_snapshot_due)
+            deadlines.append(self._next_snapshot_due)
         if self._next_heartbeat_due is not None:
-            echeances.append(self._next_heartbeat_due)
-        if not echeances:
+            deadlines.append(self._next_heartbeat_due)
+        if not deadlines:
             # Inatteignable avec une surface non vide : l'instantane a toujours
             # une echeance des `start()`.
             raise RuntimeError("aucune echeance : la surface est vide")
-        return min(echeances)
+        return min(deadlines)
 
     def due_measurements(self) -> tuple[MeasurementSpec, ...]:
         """Mesures echues a cet instant, dans l'ordre des specs.
 
         Aucun tri alphabetique : §4.2 fixe un ordre, et `run_due` le suit.
         """
-        self._exiger_demarre("due_measurements()")
-        maintenant = self._clock.monotonic()
+        self._require_started("due_measurements()")
+        now_mono = self._clock.monotonic()
         return tuple(
-            spec for spec in self._specs if self._next_due[spec.role] <= maintenant
+            spec for spec in self._specs if self._next_due[spec.role] <= now_mono
         )
 
     # -- cycle ---------------------------------------------------------------
@@ -415,32 +415,32 @@ class ReadSurfacePublisher:
         publication deja collectees sont alors perdues — les grouper avec un
         defaut le noierait.
         """
-        self._exiger_demarre("run_due()")
-        maintenant = self._clock.monotonic()
+        self._require_started("run_due()")
+        now_mono = self._clock.monotonic()
 
-        dues = tuple(
-            spec for spec in self._specs if self._next_due[spec.role] <= maintenant
+        due_specs = tuple(
+            spec for spec in self._specs if self._next_due[spec.role] <= now_mono
         )
-        snapshot_du = (
-            self._next_snapshot_due is not None and self._next_snapshot_due <= maintenant
+        snapshot_due = (
+            self._next_snapshot_due is not None and self._next_snapshot_due <= now_mono
         )
-        heartbeat_du = (
+        heartbeat_due = (
             self._next_heartbeat_due is not None
-            and self._next_heartbeat_due <= maintenant
+            and self._next_heartbeat_due <= now_mono
         )
 
-        erreurs: list[Exception] = []
-        resultats: dict[str, TransportStatus] = {}
-        snapshot_publie = False
+        errors: list[Exception] = []
+        outcomes: dict[str, TransportStatus] = {}
+        snapshot_published = False
 
         # C11 — etape 0 : reprise de presence. Placee ici, elle herite de deux
         # garanties sans ecrire une ligne d'ordonnancement : la verification de
         # demarrage l'a precedee, et le runner a deja consulte l'arret avant
         # d'appeler cette methode. L'arret prime donc toujours sur une reprise.
-        # `_tenter` applique le QoS et la retention contractuels, et une erreur
+        # `_attempt` applique le QoS et la retention contractuels, et une erreur
         # de publication rejoint le groupe du cycle, comme toutes les autres.
         if self._connection.consume_recovery():
-            self._tenter(erreurs, self._online_topic, _ONLINE)
+            self._attempt(errors, self._online_topic, _ONLINE)
 
         # MEMOISATION PAR CYCLE — deux mesures peuvent partager une commande
         # (§4.3 : les deux grandeurs du brulleur viennent de `getBrennerStatus`).
@@ -448,53 +448,53 @@ class ReadSurfacePublisher:
         # contrat n'en exige qu'une seule pour une meme commande dans un meme
         # cycle. Le cache est LOCAL au cycle : rien n'est conserve d'un cycle a
         # l'autre, et la fraicheur de chaque role reste celle de sa periode.
-        lectures: dict[str, ReadResult] = {}
+        readings: dict[str, ReadResult] = {}
 
-        for spec in dues:
+        for spec in due_specs:
             # Une exception inattendue du lecteur remonte ici, sans cloture.
-            memoisee = lectures.get(spec.read)
-            if memoisee is None:
-                resultat = self._reader_or_raise().read(spec.read)
-                lectures[spec.read] = resultat
+            memoized = readings.get(spec.read)
+            if memoized is None:
+                outcome = self._reader_or_raise().read(spec.read)
+                readings[spec.read] = outcome
             else:
-                resultat = memoisee
+                outcome = memoized
 
-            if resultat.status is TransportStatus.OK:
+            if outcome.status is TransportStatus.OK:
                 # §4.6 : scalaire, PUIS etat, PUIS instantane.
-                assert resultat.value is not None  # invariant durci de ReadResult
-                self._tenter(
-                    erreurs,
+                assert outcome.value is not None  # invariant durci de ReadResult
+                self._attempt(
+                    errors,
                     self._scalar_topics[spec.role],
-                    format_scalar(apply_projection(spec.projection, resultat.value)),
+                    format_scalar(apply_projection(spec.projection, outcome.value)),
                 )
                 self._state = record_result(
                     self._state, spec.role, TransportStatus.OK, self._clock
                 )
-                self._tenter(erreurs, self._status_topic, self._snapshot_bytes())
-                snapshot_publie = True
+                self._attempt(errors, self._status_topic, self._snapshot_bytes())
+                snapshot_published = True
             else:
                 # §4.4 : rien n'est publie sur un echec, aucune sentinelle.
                 self._state = record_result(
-                    self._state, spec.role, resultat.status, self._clock
+                    self._state, spec.role, outcome.status, self._clock
                 )
 
-            resultats[spec.role] = resultat.status
+            outcomes[spec.role] = outcome.status
             # Sans rattrapage : la prochaine echeance repart de la FIN de la
             # tentative, jamais de l'echeance theorique manquee.
             self._next_due[spec.role] = self._clock.monotonic() + spec.period_s
 
-        if resultats:
-            self._state = complete_cycle(self._state, resultats)
+        if outcomes:
+            self._state = complete_cycle(self._state, outcomes)
             # Publie meme si toutes les lectures ont echoue : c'est precisement
             # la que `chain` change.
-            self._tenter(erreurs, self._status_topic, self._snapshot_bytes())
-            snapshot_publie = True
+            self._attempt(errors, self._status_topic, self._snapshot_bytes())
+            snapshot_published = True
 
-        if snapshot_du and not snapshot_publie:
-            self._tenter(erreurs, self._status_topic, self._snapshot_bytes())
-            snapshot_publie = True
+        if snapshot_due and not snapshot_published:
+            self._attempt(errors, self._status_topic, self._snapshot_bytes())
+            snapshot_published = True
 
-        if snapshot_publie:
+        if snapshot_published:
             # Toute publication TENTEE de l'instantane repousse l'echeance
             # periodique : §7.4 borne l'intervalle maximal, publier plus souvent
             # reste conforme, et republier deux fois de suite le meme etat dans
@@ -503,9 +503,9 @@ class ReadSurfacePublisher:
                 self._clock.monotonic() + self._config.snapshot_period_s
             )
 
-        if heartbeat_du:
-            self._tenter(
-                erreurs,
+        if heartbeat_due:
+            self._attempt(
+                errors,
                 self._heartbeat_topic,
                 self._heartbeat_bytes(),
                 qos=_HEARTBEAT_QOS,
@@ -515,23 +515,23 @@ class ReadSurfacePublisher:
                 self._clock.monotonic() + self._config.heartbeat_period_s  # type: ignore[operator]
             )
 
-        if erreurs:
-            raise ExceptionGroup(_CYCLE_ECHOUE, erreurs)
+        if errors:
+            raise ExceptionGroup(_CYCLE_FAILED, errors)
 
     # -- interne -------------------------------------------------------------
 
-    def _exiger_demarre(self, quoi: str) -> None:
+    def _require_started(self, what: str) -> None:
         if not self._started:
-            raise RuntimeError(f"{quoi} appele sans start() prealable")
+            raise RuntimeError(f"{what} appele sans start() prealable")
 
     def _reader_or_raise(self) -> MeasurementReader:
         if self._reader is None:
             raise RuntimeError("aucun lecteur injecte : aucune mesure ne peut etre lue")
         return self._reader
 
-    def _tenter(
+    def _attempt(
         self,
-        erreurs: list[Exception],
+        errors: list[Exception],
         topic: str,
         payload: bytes,
         *,
@@ -542,7 +542,7 @@ class ReadSurfacePublisher:
         try:
             self._publish(topic, payload, qos=qos, retain=retain)
         except Exception as exc:  # large mais non aveugle : conservee, regroupee
-            erreurs.append(exc)
+            errors.append(exc)
 
     def _publish(
         self, topic: str, payload: bytes, *, qos: int = _QOS, retain: bool = _RETAIN
@@ -566,13 +566,13 @@ class ReadSurfacePublisher:
         la chaudiere, ni de la chaine de lecture, ne doit en etre deduite.
         """
         return json.dumps(
-            {"ts": self._maintenant_iso()},
+            {"ts": self._now_iso()},
             separators=(",", ":"),
             ensure_ascii=False,
             allow_nan=False,
         ).encode("utf-8")
 
-    def _maintenant_iso(self) -> str:
+    def _now_iso(self) -> str:
         """Instant mural en RFC 3339 UTC, meme forme que l'instantane (§6.4)."""
         moment = self._clock.now()
         if not isinstance(moment, datetime):

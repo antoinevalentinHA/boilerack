@@ -81,13 +81,13 @@ def test_etat_initial_construit_a_la_construction() -> None:
     """§7.3 et §8.2 : aucune valeur, aucun resultat, chaine indisponible."""
     p, client = _publieur()
     assert client.publications == ()  # rien n'est publie avant start()
-    etat = p.state
-    assert set(etat.measurements) == {s.role for s in V1_MEASUREMENTS}
-    for mesure in etat.measurements.values():
+    condition = p.state
+    assert set(condition.measurements) == {s.role for s in V1_MEASUREMENTS}
+    for mesure in condition.measurements.values():
         assert mesure.has_value is False and mesure.last_result is None
-    assert etat.chain_status is ChainStatus.UNAVAILABLE
-    assert etat.chain_cause is None
-    assert etat.cycle_completed is False
+    assert condition.chain_status is ChainStatus.UNAVAILABLE
+    assert condition.chain_cause is None
+    assert condition.cycle_completed is False
 
 
 def test_non_demarre_a_la_construction() -> None:
@@ -341,9 +341,9 @@ def test_ordre_des_exceptions_du_groupe() -> None:
     p.start()
     with pytest.raises(ExceptionGroup) as capture:
         p.stop()
-    annonce, deconnexion = capture.value.exceptions
-    assert isinstance(annonce, RuntimeError)
-    assert str(annonce) == "publication impossible"
+    announcement, deconnexion = capture.value.exceptions
+    assert isinstance(announcement, RuntimeError)
+    assert str(announcement) == "publication impossible"
     assert isinstance(deconnexion, OSError)
     assert str(deconnexion) == "deconnexion impossible"
 
@@ -677,17 +677,17 @@ def _commandes_distinctes(specs):
 class _Lecteur:
     """Lecteur programmable : aucun processus, aucun `vclient` reel."""
 
-    def __init__(self, plan: dict | None = None, valeur: float = 21.5) -> None:
+    def __init__(self, plan: dict | None = None, value: float = 21.5) -> None:
         self.plan = plan or {}
-        self.valeur = valeur
+        self.value = value
         self.appels: list[str] = []
 
     def read(self, command: str):
         self.appels.append(command)
-        statut = self.plan.get(command, TransportStatus.OK)
-        if statut is TransportStatus.OK:
-            return ReadResult(status=statut, value=self.valeur)
-        return ReadResult(status=statut)
+        status_value = self.plan.get(command, TransportStatus.OK)
+        if status_value is TransportStatus.OK:
+            return ReadResult(status=status_value, value=self.value)
+        return ReadResult(status=status_value)
 
 
 class _LecteurQuiLeve(_Lecteur):
@@ -841,7 +841,7 @@ def test_une_seule_invocation_par_commande() -> None:
 
 
 def test_scalaire_publie_sur_le_bon_topic_qos1_retenu() -> None:
-    r = _Lecteur(valeur=21.5)
+    r = _Lecteur(value=21.5)
     p, client, _ = _demarre(reader=r)
     n = len(client.publications)
     p.run_due()
@@ -852,13 +852,13 @@ def test_scalaire_publie_sur_le_bon_topic_qos1_retenu() -> None:
 
 
 def test_payload_scalaire_produit_par_format_scalar() -> None:
-    r = _Lecteur(valeur=21.5)
+    r = _Lecteur(value=21.5)
     p, client, _ = _demarre(reader=r)
     p.run_due()
-    charge = next(
+    body = next(
         pl for t, pl, _, _ in _publies(client) if t.endswith("temperatures/outdoor")
     )
-    assert charge == format_scalar(21.5)
+    assert body == format_scalar(21.5)
 
 
 def test_commande_exacte_transmise_au_lecteur() -> None:
@@ -910,9 +910,9 @@ def test_aucune_valeur_scalaire_stockee() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("statut", _ECHECS, ids=[s.name for s in _ECHECS])
-def test_aucun_scalaire_sur_echec(statut: TransportStatus) -> None:
-    r = _Lecteur(plan={cmd: statut for cmd in _CMDS})
+@pytest.mark.parametrize("status_value", _ECHECS, ids=[s.name for s in _ECHECS])
+def test_aucun_scalaire_sur_echec(status_value: TransportStatus) -> None:
+    r = _Lecteur(plan={cmd: status_value for cmd in _CMDS})
     p, client, _ = _demarre(reader=r)
     n = len(client.publications)
     p.run_due()
@@ -987,10 +987,10 @@ def test_aucun_cycle_cloture_si_aucune_mesure_due() -> None:
     config = ReadSurfaceConfig(snapshot_period_s=90, heartbeat_period_s=None)
     p, _, c = _demarre(reader=_Lecteur(), config=config)
     p.run_due()
-    etat = p.state
+    condition = p.state
     c.advance(1)
     p.run_due()
-    assert p.state is etat
+    assert p.state is condition
 
 
 def test_snapshot_de_fin_de_cycle_meme_si_tout_echoue() -> None:
@@ -1040,10 +1040,10 @@ def test_mesures_non_traitees_restent_dues_apres_exception() -> None:
     p, _, _ = _demarre(reader=_LecteurQuiLeve(a_la_lecture=3))
     with pytest.raises(RuntimeError, match="defaut inattendu"):
         p.run_due()
-    restantes = {s.role for s in p.due_measurements()}
-    assert "outdoor_temperature" not in restantes
-    assert "supply_temperature" not in restantes
-    assert "dhw_temperature" in restantes
+    remaining = {s.role for s in p.due_measurements()}
+    assert "outdoor_temperature" not in remaining
+    assert "supply_temperature" not in remaining
+    assert "dhw_temperature" in remaining
 
 
 def test_due_at_retourne_le_minimum() -> None:
@@ -1136,10 +1136,10 @@ def test_battement_topic_payload_qos_et_retain() -> None:
     p.run_due()
     battements = [x for x in _depuis(client, n) if x[0].endswith("bridge/heartbeat")]
     assert len(battements) == 1
-    topic, charge, qos, retain = battements[0]
+    topic, body, qos, retain = battements[0]
     assert topic == "boiler/bridge/heartbeat"
     assert (qos, retain) == (0, False)
-    assert json.loads(charge.decode("utf-8")) == {"ts": "2026-08-02T20:00:10Z"}
+    assert json.loads(body.decode("utf-8")) == {"ts": "2026-08-02T20:00:10Z"}
 
 
 def test_battement_aucun_champ_supplementaire() -> None:
@@ -1148,10 +1148,10 @@ def test_battement_aucun_champ_supplementaire() -> None:
     p.run_due()
     c.advance(10)
     p.run_due()
-    charge = next(
+    body = next(
         pl for t, pl, _, _ in _publies(client) if t.endswith("bridge/heartbeat")
     )
-    assert set(json.loads(charge.decode("utf-8"))) == {"ts"}
+    assert set(json.loads(body.decode("utf-8"))) == {"ts"}
 
 
 def test_battement_compact_et_utf8() -> None:
@@ -1160,11 +1160,11 @@ def test_battement_compact_et_utf8() -> None:
     p.run_due()
     c.advance(10)
     p.run_due()
-    charge = next(
+    body = next(
         pl for t, pl, _, _ in _publies(client) if t.endswith("bridge/heartbeat")
     )
-    assert isinstance(charge, bytes)
-    assert b", " not in charge and b": " not in charge
+    assert isinstance(body, bytes)
+    assert b", " not in body and b": " not in body
 
 
 def test_battement_meme_format_de_ts_que_l_instantane() -> None:
@@ -1362,11 +1362,11 @@ def test_aucun_lecteur_injecte_refuse_toute_lecture() -> None:
 def test_redemarrage_reinitialise_les_echeances_sans_toucher_l_etat() -> None:
     p, _, c = _demarre(reader=_Lecteur())
     p.run_due()
-    etat = p.state
+    condition = p.state
     c.advance(10)
     p.stop()
     p.start()
-    assert p.state is etat
+    assert p.state is condition
     assert p.due_at() == c.monotonic()
 
 
@@ -1510,12 +1510,12 @@ def test_exception_du_lecteur_apres_une_erreur_mqtt_deja_collectee() -> None:
     premiere = p.state.measurements["outdoor_temperature"]
     assert premiere.last_result is TransportStatus.OK
     assert premiere.has_value is True
-    dues = {s.role for s in p.due_measurements()}
-    assert "outdoor_temperature" not in dues
+    due_specs = {s.role for s in p.due_measurements()}
+    assert "outdoor_temperature" not in due_specs
 
     # La mesure ayant leve, et toutes les suivantes, restent dues.
-    assert "supply_temperature" in dues
-    assert dues == {s.role for s in V1_MEASUREMENTS[1:]}
+    assert "supply_temperature" in due_specs
+    assert due_specs == {s.role for s in V1_MEASUREMENTS[1:]}
 
     # Aucun cycle cloture, aucune `chain` fabriquee, aucune conversion.
     assert p.state.cycle_completed is False
@@ -1541,10 +1541,10 @@ class _HorlogeQuiAvanceALaLecture(VirtualClock):
         self.pas = pas
 
     def monotonic(self) -> float:
-        valeur = super().monotonic()
+        value = super().monotonic()
         if self.pas:
             self.advance(self.pas)
-        return valeur
+        return value
 
 
 def test_lot_de_taches_fige_au_debut_de_run_due() -> None:
@@ -1569,9 +1569,9 @@ def test_lot_de_taches_fige_au_debut_de_run_due() -> None:
     r = _Lecteur()
     p, client, _ = _demarre(reader=r, clock=horloge, config=config)
 
-    debut = len(client.publications)
+    started_at = len(client.publications)
     p.run_due()
-    premier = [t for t, _, _, _ in _depuis(client, debut)]
+    premier = [t for t, _, _, _ in _depuis(client, started_at)]
 
     # Le monotone a franchi les echeances de +10 s pendant l'appel.
     assert horloge.monotonic() > 1010.0
@@ -1679,16 +1679,16 @@ def test_composition_sans_capacite_echoue_a_la_construction() -> None:
 
 
 def test_le_publieur_abonne_la_primitive_au_client() -> None:
-    etat = ConnectionState()
-    _, client = _publieur(connection=etat)
+    condition = ConnectionState()
+    _, client = _publieur(connection=condition)
     client.fire_connected()
-    assert etat.connected is True
+    assert condition.connected is True
 
 
 def test_reconnexion_republie_online_une_fois() -> None:
     """Le defaut historique : telemetrie fraiche et presence retenue `offline`."""
-    etat = ConnectionState()
-    p, client = _publieur(connection=etat, reader=_Lecteur())
+    condition = ConnectionState()
+    p, client = _publieur(connection=condition, reader=_Lecteur())
     p.start()
     repere = len(client.publications)
 
@@ -1716,11 +1716,11 @@ def test_connack_initial_reussi_ne_republie_rien() -> None:
 
 def test_echec_initial_n_est_pas_ecrase_par_la_base() -> None:
     """§8.3 : le fait observe a autorite, meme s'il precede la fin de `start()`."""
-    etat = ConnectionState()
-    p, client = _publieur(connection=etat, reader=_Lecteur())
+    condition = ConnectionState()
+    p, client = _publieur(connection=condition, reader=_Lecteur())
     p.start()
     client.fire_disconnected()  # CONNACK initial en echec
-    assert etat.connected is False
+    assert condition.connected is False
 
 
 def test_echec_initial_puis_reussite_republie_exactement_une_fois() -> None:
@@ -1765,14 +1765,14 @@ def test_reprise_ne_touche_ni_echeances_ni_fraicheur() -> None:
     p, client = _publieur(reader=_Lecteur())
     p.start()
     p.run_due()
-    echeances = (p.due_at(), dict(p._next_due), p._next_snapshot_due, p._next_heartbeat_due)
+    deadlines = (p.due_at(), dict(p._next_due), p._next_snapshot_due, p._next_heartbeat_due)
     etat_avant = p.state
 
     client.fire_disconnected()
     client.fire_connected()
     p.run_due()
 
-    assert (p.due_at(), dict(p._next_due), p._next_snapshot_due, p._next_heartbeat_due) == echeances
+    assert (p.due_at(), dict(p._next_due), p._next_snapshot_due, p._next_heartbeat_due) == deadlines
     assert p.state is etat_avant
 
 
@@ -1841,13 +1841,13 @@ def test_echec_de_publication_de_reprise_rejoint_le_groupe_du_cycle() -> None:
 
 def test_arret_desarme_toute_reprise_en_attente() -> None:
     """§8.3 : `stop()` desarme. Verifie sur la primitive, seul point observable."""
-    etat = ConnectionState()
-    p, client = _publieur(connection=etat, reader=_Lecteur())
+    condition = ConnectionState()
+    p, client = _publieur(connection=condition, reader=_Lecteur())
     p.start()
     client.fire_disconnected()
     client.fire_connected()  # reprise armee
     p.stop()
-    assert etat.consume_recovery() is False
+    assert condition.consume_recovery() is False
 
 
 class _ConnackPendantStart(FakeMqttClient):
@@ -1858,18 +1858,18 @@ class _ConnackPendantStart(FakeMqttClient):
     Aucune autre mecanique de Paho n'est reproduite.
     """
 
-    def __init__(self, etabli: bool) -> None:
+    def __init__(self, established: bool) -> None:
         super().__init__()
-        self.etabli = etabli
+        self.established = established
 
     def connect(self, will=None):
         super().connect(will)
-        self._fire_connection(self.etabli)
+        self._fire_connection(self.established)
 
 
 def test_connack_reussi_pendant_start_ne_republie_rien() -> None:
     """La base precede l'ouverture : un succes recu tot n'arme rien."""
-    client = _ConnackPendantStart(etabli=True)
+    client = _ConnackPendantStart(established=True)
     p, _ = _publieur(mqtt=client, reader=_Lecteur())
     p.start()
     repere = len(client.publications)
@@ -1885,12 +1885,12 @@ def test_connack_echoue_pendant_start_puis_reussite_republie_une_fois() -> None:
     transition, et la reprise serait definitivement perdue. C'est le defaut
     exact que corrige le placement de la base avant l'ouverture.
     """
-    etat = ConnectionState()
-    client = _ConnackPendantStart(etabli=False)
-    p, _ = _publieur(mqtt=client, connection=etat, reader=_Lecteur())
+    condition = ConnectionState()
+    client = _ConnackPendantStart(established=False)
+    p, _ = _publieur(mqtt=client, connection=condition, reader=_Lecteur())
     p.start()
 
-    assert etat.connected is False  # le fait observe a eu autorite sur la base
+    assert condition.connected is False  # le fait observe a eu autorite sur la base
 
     repere = len(client.publications)
     client.fire_connected()  # reussite ulterieure

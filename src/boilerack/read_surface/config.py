@@ -39,12 +39,12 @@ _DEFAULT_SNAPSHOT_PERIOD_S = 30
 _DEFAULT_HEARTBEAT_PERIOD_S = 30
 
 
-def _check_periode(value: int, champ: str) -> int:
+def _check_period(value: int, field_label: str) -> int:
     """Entier strictement positif. Le booleen est ecarte explicitement."""
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{champ} doit etre un entier : {value!r}")
+        raise ValueError(f"{field_label} doit etre un entier : {value!r}")
     if value <= 0:
-        raise ValueError(f"{champ} doit etre strictement positif : {value!r}")
+        raise ValueError(f"{field_label} doit etre strictement positif : {value!r}")
     return value
 
 
@@ -79,9 +79,9 @@ class ReadSurfaceConfig:
         # vide, les jokers, les caracteres de controle et un prefixe commencant
         # par `$`. On ne duplique pas ces controles.
         object.__setattr__(self, "prefix", normalize_prefix(self.prefix))
-        _check_periode(self.snapshot_period_s, "snapshot_period_s")
+        _check_period(self.snapshot_period_s, "snapshot_period_s")
         if self.heartbeat_period_s is not None:
-            _check_periode(self.heartbeat_period_s, "heartbeat_period_s")
+            _check_period(self.heartbeat_period_s, "heartbeat_period_s")
 
     @property
     def heartbeat_enabled(self) -> bool:

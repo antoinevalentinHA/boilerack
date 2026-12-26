@@ -70,8 +70,8 @@ __all__ = [
 
 #: Messages des groupes d'erreurs. Non contractuels : seule importe la
 #: preservation des exceptions d'origine.
-_DEMARRAGE_ECHOUE: Final = "echec du demarrage, puis de l'arret de secours"
-_BOUCLE_ET_ARRET_ECHOUES: Final = "echec de la boucle, puis de l'arret"
+_START_FAILED: Final = "echec du demarrage, puis de l'arret de secours"
+_LOOP_AND_STOP_FAILED: Final = "echec de la boucle, puis de l'arret"
 
 
 class StopSignal(Protocol):
@@ -261,27 +261,27 @@ class ReadSurfaceRunner:
         interruption clavier ne declenche PAS d'arret propre — la brancher a un
         arret gracieux releve de la gestion de signaux, reportee.
         """
-        self._demarrer()
+        self._start()
 
-        boucle: Exception | None = None
+        loop_error: Exception | None = None
         try:
-            self._boucler()
+            self._loop()
         except Exception as exc:  # large mais non aveugle : conservee, jamais absorbee
-            boucle = exc
+            loop_error = exc
 
         try:
             self._publisher.stop()
         except Exception as exc:
-            if boucle is not None:
-                raise ExceptionGroup(_BOUCLE_ET_ARRET_ECHOUES, [boucle, exc]) from None
+            if loop_error is not None:
+                raise ExceptionGroup(_LOOP_AND_STOP_FAILED, [loop_error, exc]) from None
             raise
 
-        if boucle is not None:
-            raise boucle
+        if loop_error is not None:
+            raise loop_error
 
     # -- interne -------------------------------------------------------------
 
-    def _demarrer(self) -> None:
+    def _start(self) -> None:
         if self._transaction is not None:
             # W2 §18.3 : gestionnaire enregistre et souscription demandee AVANT
             # `connect()`, que `publisher.start()` declenche. Aucun rappel ne
@@ -296,21 +296,21 @@ class ReadSurfaceRunner:
                 raise
             try:
                 self._publisher.stop()
-            except Exception as arret:
-                raise ExceptionGroup(_DEMARRAGE_ECHOUE, [exc, arret]) from None
+            except Exception as stop_error:
+                raise ExceptionGroup(_START_FAILED, [exc, stop_error]) from None
             raise
 
-    def _boucler(self) -> None:
+    def _loop(self) -> None:
         while not self._stop.is_set():
-            self._attendre(self._publisher.due_at())
+            self._wait_until(self._publisher.due_at())
             if self._stop.is_set():
                 # Un arret demande pendant l'attente est honore AVANT de
                 # travailler : aucun cycle superflu.
                 return
             self._publisher.run_due()
-            self._pomper()
+            self._pump()
 
-    def _pomper(self) -> None:
+    def _pump(self) -> None:
         """Admet au plus un message, puis execute au plus une transaction.
 
         Position et cadence fixees par W2 §13.3 : APRES `run_due()`, dont
@@ -323,23 +323,23 @@ class ReadSurfaceRunner:
             return
         # W2 §19.3.1 : des que l'arret est demande, plus AUCUNE admission.
         if not self._stop.is_set():
-            self._transaction.admettre_un()
+            self._transaction.admit_one()
         # W2 §19.3.2 : une commande admise dans cette iteration MUST etre
         # executee dans cette MEME iteration, que l'arret ait ete demande
         # entre-temps ou non. W2 §13.3 enonce par ailleurs qu'aucune
         # consultation d'arret supplementaire n'est requise entre l'admission et
         # `process_next()` : le contrat prescrit le comportement, et lui seul.
-        self._transaction.executer_un()
+        self._transaction.execute_one()
 
-    def _attendre(self, echeance_monotone: float) -> None:
+    def _wait_until(self, monotonic_deadline: float) -> None:
         """Dort jusqu'a l'echeance, sur le temps monotone.
 
         Une echeance deja atteinte ne provoque aucune attente : `sleep` n'est
         alors pas appele du tout, et jamais avec une duree negative.
         """
-        reste = echeance_monotone - self._clock.monotonic()
-        if reste > 0:
-            self._clock.sleep(reste)
+        remainder = monotonic_deadline - self._clock.monotonic()
+        if remainder > 0:
+            self._clock.sleep(remainder)
 
 
 @dataclass(frozen=True)

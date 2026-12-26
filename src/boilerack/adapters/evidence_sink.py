@@ -58,10 +58,10 @@ class FileEvidenceSink:
     DONNEE. Elle ne participe a aucun nom de fichier.
     """
 
-    def __init__(self, repertoire: str | Path, *, clock: Clock) -> None:
-        self._repertoire = Path(repertoire)
+    def __init__(self, directory: str | Path, *, clock: Clock) -> None:
+        self._directory = Path(directory)
         self._clock = clock
-        self._rang = 0
+        self._rank = 0
 
     def record(self, observation: WriteObservation) -> None:
         """Depose les trois fichiers de `observation`. Ne rend rien.
@@ -71,10 +71,10 @@ class FileEvidenceSink:
         est celui de `g2-sortie-preuve-transport.md` §5.1, clause 3, et il vaut
         mieux qu'un echec silencieux ici : l'absence de fichier vaut constat.
         """
-        self._rang += 1
-        prefixe = self._repertoire / f"{self._rang:02d}-ecriture"
+        self._rank += 1
+        prefix = self._directory / f"{self._rank:02d}-ecriture"
 
-        self._repertoire.mkdir(parents=True, exist_ok=True)
+        self._directory.mkdir(parents=True, exist_ok=True)
         # Octets BRUTS, en binaire : aucun decodage, aucune substitution, aucune
         # normalisation de fin de ligne. Ce sont les octets que le transport a
         # rendus, et la preuve porte sur eux.
@@ -84,27 +84,27 @@ class FileEvidenceSink:
         # de detruire une preuve. L'echec remonte a l'adaptateur, qui
         # l'intercepte et le journalise borne ; aucun verdict n'en depend, et
         # l'absence du fichier vaut constat.
-        self._ecrire_exclusif(prefixe.with_suffix(".out"), observation.stdout)
-        self._ecrire_exclusif(prefixe.with_suffix(".err"), observation.stderr)
+        self._write_exclusive(prefix.with_suffix(".out"), observation.stdout)
+        self._write_exclusive(prefix.with_suffix(".err"), observation.stderr)
 
-        horodatage = self._clock.now().isoformat().replace("+00:00", "Z")
+        timestamp = self._clock.now().isoformat().replace("+00:00", "Z")
         # La ligne d'invocation est ecrite VERBATIM, argument par argument, sans
         # citation ni echappement : la reconstituer serait l'interpreter.
-        lignes = [
-            f"rang: {self._rang}",
-            f"horodatage: {horodatage}",
+        lines = [
+            f"rang: {self._rank}",
+            f"horodatage: {timestamp}",
             f"returncode: {observation.returncode}",
             f"duration_s: {observation.duration_s}",
             "args:",
             *(f"  {argument}" for argument in observation.args),
             "",
         ]
-        self._ecrire_exclusif(
-            prefixe.with_suffix(".meta"), "\n".join(lignes).encode("utf-8")
+        self._write_exclusive(
+            prefix.with_suffix(".meta"), "\n".join(lines).encode("utf-8")
         )
 
     @staticmethod
-    def _ecrire_exclusif(chemin: Path, contenu: bytes) -> None:
+    def _write_exclusive(path: Path, content: bytes) -> None:
         """Cree le fichier, ou leve. Ne remplace JAMAIS un fichier existant.
 
         `"xb"` leve `FileExistsError` si la cible existe deja. C'est le
@@ -112,5 +112,5 @@ class FileEvidenceSink:
         serait pire qu'absente, puisqu'elle serait indiscernable d'une preuve
         complete.
         """
-        with open(chemin, "xb") as fichier:
-            fichier.write(contenu)
+        with open(path, "xb") as file:
+            file.write(content)

@@ -183,46 +183,46 @@ class VClientCliReader:
             stderr = "<stderr non decodable>"
 
         # 5. Structure JSON attendue.
-        objet, echec = self._extract_object(command, stdout)
-        if echec is not None:
+        thing, failure = self._extract_object(command, stdout)
+        if failure is not None:
             return ReadResult(
-                status=TransportStatus.UNUSABLE_OUTPUT, raw=stdout, detail=echec
+                status=TransportStatus.UNUSABLE_OUTPUT, raw=stdout, detail=failure
             )
-        assert objet is not None
+        assert thing is not None
 
-        erreur = objet["error"]
-        if erreur != "":
+        error = thing["error"]
+        if error != "":
             # 6. Commande inconnue : UNIQUEMENT le signal exact observe.
-            if erreur == _UNKNOWN_COMMAND_ERROR:
+            if error == _UNKNOWN_COMMAND_ERROR:
                 return ReadResult(
                     status=TransportStatus.UNKNOWN_COMMAND,
                     raw=stdout,
-                    detail=self._avec_stderr("commande inconnue", stderr),
+                    detail=self._with_stderr("commande inconnue", stderr),
                 )
             # 7. Autre erreur structuree : aucune classification nouvelle.
             return ReadResult(
                 status=TransportStatus.TRANSPORT_ERROR,
                 raw=stdout,
-                detail=self._avec_stderr(f"erreur structuree : {erreur}", stderr),
+                detail=self._with_stderr(f"erreur structuree : {error}", stderr),
             )
 
         # 8. Succes : uniquement si la valeur est un nombre fini.
-        valeur = objet["value"]
-        if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        value = thing["value"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             return ReadResult(
                 status=TransportStatus.UNUSABLE_OUTPUT,
                 raw=stdout,
-                detail=f"value non numerique ({type(valeur).__name__})",
+                detail=f"value non numerique ({type(value).__name__})",
             )
-        if not math.isfinite(valeur):
+        if not math.isfinite(value):
             return ReadResult(
                 status=TransportStatus.UNUSABLE_OUTPUT,
                 raw=stdout,
-                detail=f"value non finie ({valeur!r})",
+                detail=f"value non finie ({value!r})",
             )
 
         # `raw` conserve la sortie observee, sans reparsing de l'unite.
-        return ReadResult(status=TransportStatus.OK, value=float(valeur), raw=stdout)
+        return ReadResult(status=TransportStatus.OK, value=float(value), raw=stdout)
 
     # -- Extraction structuree ---------------------------------------------
 
@@ -234,38 +234,38 @@ class VClientCliReader:
         silencieusement le premier objet d'une reponse a plusieurs elements.
         """
         try:
-            charge = json.loads(stdout)
+            body = json.loads(stdout)
         except (json.JSONDecodeError, ValueError):
             return None, "JSON invalide"
 
-        if not isinstance(charge, list):
-            return None, f"racine JSON non liste ({type(charge).__name__})"
-        if len(charge) == 0:
+        if not isinstance(body, list):
+            return None, f"racine JSON non liste ({type(body).__name__})"
+        if len(body) == 0:
             return None, "liste JSON vide"
-        if len(charge) > 1:
-            return None, f"reponse ambigue : {len(charge)} objets pour une lecture unique"
+        if len(body) > 1:
+            return None, f"reponse ambigue : {len(body)} objets pour une lecture unique"
 
-        objet = charge[0]
-        if not isinstance(objet, dict):
-            return None, f"element JSON non objet ({type(objet).__name__})"
+        thing = body[0]
+        if not isinstance(thing, dict):
+            return None, f"element JSON non objet ({type(thing).__name__})"
 
-        manquants = [c for c in ("command", "value", "raw", "error") if c not in objet]
-        if manquants:
-            return None, f"champs manquants : {', '.join(manquants)}"
+        missing_files = [c for c in ("command", "value", "raw", "error") if c not in thing]
+        if missing_files:
+            return None, f"champs manquants : {', '.join(missing_files)}"
 
-        if not isinstance(objet["command"], str):
+        if not isinstance(thing["command"], str):
             return None, "champ command non textuel"
-        if objet["command"] != command:
-            return None, f"commande inattendue : {objet['command']!r} au lieu de {command!r}"
-        if not isinstance(objet["error"], str):
+        if thing["command"] != command:
+            return None, f"commande inattendue : {thing['command']!r} au lieu de {command!r}"
+        if not isinstance(thing["error"], str):
             return None, "champ error non textuel"
 
-        return objet, None
+        return thing, None
 
     @staticmethod
-    def _avec_stderr(message: str, stderr: str) -> str:
+    def _with_stderr(message: str, stderr: str) -> str:
         """Joint `stderr` au diagnostic, sans jamais lui faire porter le verdict."""
-        extrait = stderr.strip()
-        if not extrait:
+        excerpt = stderr.strip()
+        if not excerpt:
             return message
-        return f"{message} | stderr: {extrait[:200]}"
+        return f"{message} | stderr: {excerpt[:200]}"

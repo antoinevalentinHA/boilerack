@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _configurer_journalisation(niveau: str) -> None:
+def _configure_logging(level: str) -> None:
     """Prend possession de la journalisation du processus.
 
     `force` est indispensable : sans lui, la configuration simplifiee de la
@@ -97,7 +97,7 @@ def _configurer_journalisation(niveau: str) -> None:
     mais cela impose aux tests de restaurer l'etat du logger racine.
     """
     logging.basicConfig(
-        level=getattr(logging, niveau),
+        level=getattr(logging, level),
         stream=sys.stderr,
         format=_LOG_FORMAT,
         force=True,
@@ -121,14 +121,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     un `1`.
     """
     arguments = build_parser().parse_args(argv)
-    _configurer_journalisation(arguments.log_level)
+    _configure_logging(arguments.log_level)
 
     try:
         config = load_config(arguments.config)
-    except ConfigurationError as erreur:
+    except ConfigurationError as error:
         # Pas de trace d'appels : la faute est dans le fichier, une pile
         # designerait le code et n'apprendrait rien a qui edite un TOML.
-        print(f"{_PROG}: configuration invalide: {erreur}", file=sys.stderr)
+        print(f"{_PROG}: configuration invalide: {error}", file=sys.stderr)
         return CODE_CONFIGURATION
 
     # A partir d'ici, plus rien n'est traduit : toute exception est une panne du

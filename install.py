@@ -23,10 +23,10 @@ AUCUN `systemctl`, DANS AUCUN MODE
     Contrat §13.
 
 COUTURES
-    DEUX COLLABORATEURS injectables — `construire_venv` et `appliquer_actes` —,
+    DEUX COLLABORATEURS injectables — `build_venv` et `apply_acts` —,
     plus quelques PREDICATS ET VALEURS substituables qui servent uniquement a
-    eprouver des refus : `_racine_systeme_par_defaut`, `_inscriptible`,
-    `_est_admin_reel`, `_resoudre_shell_non_connectable`, `_identite_existe`, et
+    eprouver des refus : `_default_system_root`, `_is_writable`,
+    `_is_real_admin`, `_resolve_nologin_shell`, `_identity_exists`, et
     la version de Python passee a `installer`. Les deux premiers remplacent un
     travail ; les autres ne repondent qu'a une question. Sans eux, la suite ne
     pourrait ni s'executer hors ligne, ni eprouver le mode reel sans creer
@@ -54,93 +54,93 @@ from pathlib import Path
 from typing import Callable, Final, Sequence
 
 __all__ = [
-    "ACTES_HUMAINS_DESINSTALLATION",
-    "ACTES_HUMAINS_INSTALLATION",
-    "CHEMIN_COMMANDE",
-    "CHEMIN_CONFIG",
-    "CHEMIN_ETC",
-    "CHEMIN_LIEN_ACTIVATION",
-    "CHEMIN_OPT",
-    "CHEMIN_REPERTOIRE_UNITES",
-    "CHEMIN_SECRET",
-    "CHEMIN_UNITE",
-    "CHEMIN_VENV",
-    "CODE_PANNE",
-    "CODE_REFUS",
-    "CODE_SUCCES",
-    "FICHIERS_REQUIS_DU_CHECKOUT",
-    "GROUPE",
-    "METADONNEES_GROUPE_A",
-    "METADONNEES_GROUPE_B",
-    "MODELE_ENVIRONNEMENT",
-    "PYTHON_MINIMAL",
-    "REPERTOIRES_HORS_VENV",
-    "SHELL_NON_RESOLU",
-    "SOURCE_CONFIG",
-    "SOURCE_UNITE",
-    "UMASK_ETAPE_VENV",
-    "UTILISATEUR",
-    "ActeSysteme",
-    "Racine",
-    "RefusPrecondition",
-    "Resultat",
+    "HUMAN_STEPS_UNINSTALL",
+    "HUMAN_STEPS_INSTALL",
+    "COMMAND_PATH",
+    "CONFIG_PATH",
+    "ETC_PATH",
+    "ENABLE_LINK_PATH",
+    "OPT_PATH",
+    "UNIT_DIR_PATH",
+    "SECRET_PATH",
+    "UNIT_PATH",
+    "VENV_PATH",
+    "CODE_FAILURE",
+    "CODE_REFUSED",
+    "CODE_SUCCESS",
+    "REQUIRED_CHECKOUT_FILES",
+    "GROUP",
+    "METADATA_GROUP_A",
+    "METADATA_GROUP_B",
+    "ENVIRONMENT_TEMPLATE",
+    "MINIMUM_PYTHON",
+    "DIRECTORIES_OUTSIDE_VENV",
+    "SHELL_UNRESOLVED",
+    "CONFIG_SOURCE",
+    "UNIT_SOURCE",
+    "VENV_STEP_UMASK",
+    "USER",
+    "SystemAct",
+    "Root",
+    "PreconditionRefused",
+    "Outcome",
     "build_parser",
-    "classer_racine",
-    "construire_venv_reel",
-    "desinstaller",
-    "entree_existe",
-    "installer",
+    "classify_root",
+    "build_venv_real",
+    "uninstall",
+    "entry_exists",
+    "install",
     "main",
 ]
 
 _PROG: Final = "install.py"
 
 #: Grille reprise de la CLI du runtime (contrat §16), pas reinventee.
-CODE_SUCCES: Final = 0
-CODE_PANNE: Final = 1
-CODE_REFUS: Final = 2
+CODE_SUCCESS: Final = 0
+CODE_FAILURE: Final = 1
+CODE_REFUSED: Final = 2
 
 #: PC3. Le contrat parle de l'interpreteur qui creera le venv : c'est celui qui
 #: execute ce module.
-PYTHON_MINIMAL: Final = (3, 11)
+MINIMUM_PYTHON: Final = (3, 11)
 
 #: PC4, liste FERMEE. Le contrat en nomme trois, ni plus ni moins ; en exiger
 #: davantage serait durcir une precondition contractee.
-FICHIERS_REQUIS_DU_CHECKOUT: Final = (
+REQUIRED_CHECKOUT_FILES: Final = (
     "pyproject.toml",
     "systemd/boilerack.service",
     "docs/boilerack.example.toml",
 )
 
 #: Sources de copie dans le checkout (contrat §8.4).
-SOURCE_UNITE: Final = "systemd/boilerack.service"
-SOURCE_CONFIG: Final = "docs/boilerack.example.toml"
+UNIT_SOURCE: Final = "systemd/boilerack.service"
+CONFIG_SOURCE: Final = "docs/boilerack.example.toml"
 
 #: Emplacements du contrat §7, RELATIFS a la racine. Les chemins absolus de C12
 #: sont obtenus en prenant la racine `/`.
-CHEMIN_OPT: Final = "opt/boilerack"
-CHEMIN_VENV: Final = "opt/boilerack/venv"
-CHEMIN_COMMANDE: Final = "opt/boilerack/venv/bin/boilerack"
-CHEMIN_ETC: Final = "etc/boilerack"
-CHEMIN_CONFIG: Final = "etc/boilerack/boilerack.toml"
-CHEMIN_SECRET: Final = "etc/boilerack/boilerack.env"
-CHEMIN_REPERTOIRE_UNITES: Final = "etc/systemd/system"
-CHEMIN_UNITE: Final = "etc/systemd/system/boilerack.service"
+OPT_PATH: Final = "opt/boilerack"
+VENV_PATH: Final = "opt/boilerack/venv"
+COMMAND_PATH: Final = "opt/boilerack/venv/bin/boilerack"
+ETC_PATH: Final = "etc/boilerack"
+CONFIG_PATH: Final = "etc/boilerack/boilerack.toml"
+SECRET_PATH: Final = "etc/boilerack/boilerack.env"
+UNIT_DIR_PATH: Final = "etc/systemd/system"
+UNIT_PATH: Final = "etc/systemd/system/boilerack.service"
 
 #: Contrat §8.3 etape 3. Le venv n'y figure pas : il est cree a l'etape 8.
-REPERTOIRES_HORS_VENV: Final = (CHEMIN_OPT, CHEMIN_ETC, CHEMIN_REPERTOIRE_UNITES)
+DIRECTORIES_OUTSIDE_VENV: Final = (OPT_PATH, ETC_PATH, UNIT_DIR_PATH)
 
 #: Identite dediee et non privilegiee (C12 §4.2, contrat §8.2).
-UTILISATEUR: Final = "boilerack"
-GROUPE: Final = "boilerack"
+USER: Final = "boilerack"
+GROUP: Final = "boilerack"
 
 #: Contrat §7.3, groupe A : pose AVANT l'etape venv.
-METADONNEES_GROUPE_A: Final = (
-    (CHEMIN_OPT, "root:root", "0755"),
-    (CHEMIN_ETC, "root:boilerack", "0750"),
-    (CHEMIN_CONFIG, "root:boilerack", "0640"),
-    (CHEMIN_SECRET, "root:boilerack", "0640"),
-    (CHEMIN_UNITE, "root:root", "0644"),
+METADATA_GROUP_A: Final = (
+    (OPT_PATH, "root:root", "0755"),
+    (ETC_PATH, "root:boilerack", "0750"),
+    (CONFIG_PATH, "root:boilerack", "0640"),
+    (SECRET_PATH, "root:boilerack", "0640"),
+    (UNIT_PATH, "root:root", "0644"),
 )
 
 #: Contrat §7.3, groupe B : pose APRES la creation reussie du venv.
@@ -148,40 +148,40 @@ METADONNEES_GROUPE_A: Final = (
 #: C12 §4.1 exprime le besoin en toutes lettres — « lecture pour tous » et
 #: « executable » — sous une colonne qu'il intitule « Mode indicatif ». C13 §7.2
 #: en fixe la traduction numerique : `0755` pour les deux, propriete `root`. Le
-#: GROUPE reste volontairement non fixe, C12 ne nommant que `root` ici.
-METADONNEES_GROUPE_B: Final = (
-    (CHEMIN_VENV, "root", "0755"),
-    (CHEMIN_COMMANDE, "root", "0755"),
+#: GROUP reste volontairement non fixe, C12 ne nommant que `root` ici.
+METADATA_GROUP_B: Final = (
+    (VENV_PATH, "root", "0755"),
+    (COMMAND_PATH, "root", "0755"),
 )
 
 #: Contrat §8.3ter. Fixe pour la SEULE duree de l'etape venv, puis restaure.
-UMASK_ETAPE_VENV: Final = 0o022
+VENV_STEP_UMASK: Final = 0o022
 
 #: Valeur portee par l'acte `utilisateur` lorsque aucune resolution n'a eu lieu,
 #: c'est-a-dire en mode synthetique, ou PC8 n'est pas evaluee.
-SHELL_NON_RESOLU: Final = "non resolu"
+SHELL_UNRESOLVED: Final = "non resolu"
 
 #: Actes humains restants, contrat §8.2 et §13.1. `daemon-reload` est PREMIER :
 #: l'unite fraichement deposee doit etre relue avant toute activation.
-ACTES_HUMAINS_INSTALLATION: Final = (
+HUMAN_STEPS_INSTALL: Final = (
     "systemctl daemon-reload",
     "systemctl enable boilerack.service",
     "systemctl start boilerack.service",
 )
-ACTES_HUMAINS_DESINSTALLATION: Final = ("systemctl daemon-reload",)
+HUMAN_STEPS_UNINSTALL: Final = ("systemctl daemon-reload",)
 
 #: Contrat §12.3. Relatif a la racine, comme tous les emplacements de §7.
-CHEMIN_LIEN_ACTIVATION: Final = (
+ENABLE_LINK_PATH: Final = (
     "etc/systemd/system/multi-user.target.wants/boilerack.service"
 )
 
 #: Commande humaine a indiquer lorsque la garde de §12.3 refuse.
-_COMMANDE_DESACTIVATION: Final = "systemctl disable --now boilerack.service"
+_DISABLE_COMMAND: Final = "systemctl disable --now boilerack.service"
 
 #: Modele du fichier d'environnement, INLINE et non versionne (contrat §10.1,
 #: clause 6). Il ne definit AUCUNE variable : la seule ligne qui nomme le secret
 #: est un commentaire, sans valeur. Contrat §10.1, clauses 2, 3 et 4.
-MODELE_ENVIRONNEMENT: Final = """\
+ENVIRONMENT_TEMPLATE: Final = """\
 # Environnement d'exploitation Boilerack.
 #
 # Ce fichier est ATTENDU par l'unite systemd : son absence empeche le
@@ -198,18 +198,18 @@ MODELE_ENVIRONNEMENT: Final = """\
 """
 
 
-class RefusPrecondition(Exception):
+class PreconditionRefused(Exception):
     """Precondition non remplie : refus AVANT TOUT EFFET.
 
     Une seule categorie, sans hierarchie : l'appelant n'a qu'une decision a
-    prendre — presenter un message nomme et rendre `CODE_REFUS`. Elle ne doit
+    prendre — presenter un message nomme et rendre `CODE_REFUSED`. Elle ne doit
     jamais envelopper une panne survenue APRES le debut des effets ; une telle
     panne remonte telle quelle et devient un `1`.
     """
 
 
 @dataclass(frozen=True)
-class ActeSysteme:
+class SystemAct:
     """Acte privilegie, execute en mode reel et DECLARE en mode synthetique.
 
     Trois champs, aucune hierarchie, aucun executant embarque : le contrat §8.2
@@ -217,33 +217,33 @@ class ActeSysteme:
     qu'ils sachent s'appliquer eux-memes.
     """
 
-    genre: str
-    cible: str
-    valeur: str
+    kind: str
+    target: str
+    value: str
 
 
 @dataclass(frozen=True)
-class Racine:
-    """Racine classee, telle que la contracte §8.1bis.
+class Root:
+    """Root classee, telle que la contracte §8.1bis.
 
     `fournie` est ce que l'operateur a ecrit ; `resolue` est ce qui a ete
-    resolu ; `designe_le_systeme` est le resultat de la comparaison d'IDENTITE
+    resolu ; `is_system_root` est le resultat de la comparaison d'IDENTITE
     de repertoire — jamais d'une comparaison de chaines.
     """
 
-    fournie: Path
-    resolue: Path
-    designe_le_systeme: bool
+    given: Path
+    resolved: Path
+    is_system_root: bool
 
 
 @dataclass(frozen=True)
-class Resultat:
+class Outcome:
     """Issue d'une operation. Les deux listes du contrat §8.2 y sont restituees."""
 
     code: int
-    racine: Racine
-    actes_systeme: tuple[ActeSysteme, ...]
-    actes_humains: tuple[str, ...]
+    root: Root
+    system_acts: tuple[SystemAct, ...]
+    human_steps: tuple[str, ...]
     messages: tuple[str, ...]
 
 
@@ -252,7 +252,7 @@ class Resultat:
 # ---------------------------------------------------------------------------
 
 
-def entree_existe(chemin: Path | str) -> bool:
+def entry_exists(path: Path | str) -> bool:
     """Vrai si une entree existe a ce chemin, LIEN SYMBOLIQUE PENDANT COMPRIS.
 
     `Path.exists()` suit le lien et rend `False` sur un lien pendant. La garde
@@ -260,11 +260,11 @@ def entree_existe(chemin: Path | str) -> bool:
     arreter : un lien d'activation dont la cible a deja disparu reste une entree
     que systemd lira au prochain amorcage.
     """
-    return os.path.lexists(chemin)
+    return os.path.lexists(path)
 
 
-def _racine_systeme_par_defaut() -> Path:
-    """Racine du systeme de fichiers de la machine courante.
+def _default_system_root() -> Path:
+    """Root du systeme de fichiers de la machine courante.
 
     COUTURE PRIVEE : les tests peuvent substituer une racine de reference pour
     prouver la classification sans jamais toucher a la vraie. Elle n'est
@@ -274,7 +274,7 @@ def _racine_systeme_par_defaut() -> Path:
     return Path(os.sep)
 
 
-def classer_racine(racine: Path | str, racine_systeme: Path | None = None) -> Racine:
+def classify_root(root: Path | str, system_root: Path | None = None) -> Root:
     """Classe une racine selon le contrat §8.1bis.
 
     Resolution d'abord — composantes `.` et `..` eliminees, liens symboliques
@@ -287,15 +287,15 @@ def classer_racine(racine: Path | str, racine_systeme: Path | None = None) -> Ra
     toujours. Ce n'est pas un repli silencieux mais la seule reponse vraie ; la
     precondition PC5 refusera ensuite cette racine pour son inexistence.
     """
-    if racine_systeme is None:
-        racine_systeme = _racine_systeme_par_defaut()
-    fournie = Path(racine)
-    resolue = fournie.resolve()
+    if system_root is None:
+        system_root = _default_system_root()
+    given = Path(root)
+    resolved = given.resolve()
     try:
-        designe = os.path.samefile(resolue, racine_systeme)
+        is_system = os.path.samefile(resolved, system_root)
     except OSError:
-        designe = False
-    return Racine(fournie=fournie, resolue=resolue, designe_le_systeme=designe)
+        is_system = False
+    return Root(given=given, resolved=resolved, is_system_root=is_system)
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +303,7 @@ def classer_racine(racine: Path | str, racine_systeme: Path | None = None) -> Ra
 # ---------------------------------------------------------------------------
 
 
-def _verifier_version_python(version: tuple[int, ...] | None = None) -> None:
+def _check_python_version(version: tuple[int, ...] | None = None) -> None:
     """PC3.
 
     `version` est injectable UNIQUEMENT pour que la suite puisse exercer le refus
@@ -311,43 +311,43 @@ def _verifier_version_python(version: tuple[int, ...] | None = None) -> None:
     **Cela ne prouve rien d'une execution reelle sous un interpreteur ancien** —
     le contrat conserve cette inconnue en §5, et rien ici ne la leve.
     """
-    courante = tuple(sys.version_info[:2]) if version is None else tuple(version[:2])
-    if courante < PYTHON_MINIMAL:
-        attendue = ".".join(str(n) for n in PYTHON_MINIMAL)
-        trouvee = ".".join(str(n) for n in courante)
-        raise RefusPrecondition(
-            f"PC3 : Python {attendue} ou superieur est requis, trouve {trouvee}"
+    current_version = tuple(sys.version_info[:2]) if version is None else tuple(version[:2])
+    if current_version < MINIMUM_PYTHON:
+        expected_version = ".".join(str(n) for n in MINIMUM_PYTHON)
+        found_version = ".".join(str(n) for n in current_version)
+        raise PreconditionRefused(
+            f"PC3 : Python {expected_version} ou superieur est requis, trouve {found_version}"
         )
 
 
-def _verifier_combinaison(racine: Racine, actes_ouverts: bool) -> None:
+def _check_combination(root: Root, acts_allowed: bool) -> None:
     """PC2. Deux combinaisons admises, toutes les autres refusees."""
-    if racine.designe_le_systeme and not actes_ouverts:
-        raise RefusPrecondition(
+    if root.is_system_root and not acts_allowed:
+        raise PreconditionRefused(
             "PC2 : la racine designe la racine du systeme ; les actes systeme "
             "doivent alors etre explicitement autorises (--allow-system-acts)"
         )
-    if not racine.designe_le_systeme and actes_ouverts:
-        raise RefusPrecondition(
+    if not root.is_system_root and acts_allowed:
+        raise PreconditionRefused(
             "PC2 : la racine ne designe pas la racine du systeme ; les actes "
             "systeme ne peuvent pas etre autorises sur une racine synthetique"
         )
 
 
-def _verifier_checkout(checkout: Path) -> None:
+def _check_checkout(checkout: Path) -> None:
     """PC4. Les trois fichiers du contrat, ni plus ni moins."""
     if not checkout.is_dir():
-        raise RefusPrecondition(f"PC4 : checkout introuvable : {checkout}")
-    manquants = [
-        nom for nom in FICHIERS_REQUIS_DU_CHECKOUT if not (checkout / nom).is_file()
+        raise PreconditionRefused(f"PC4 : checkout introuvable : {checkout}")
+    missing_files = [
+        name for name in REQUIRED_CHECKOUT_FILES if not (checkout / name).is_file()
     ]
-    if manquants:
-        raise RefusPrecondition(
-            f"PC4 : checkout incomplet, fichier(s) absent(s) : {', '.join(manquants)}"
+    if missing_files:
+        raise PreconditionRefused(
+            f"PC4 : checkout incomplet, fichier(s) absent(s) : {', '.join(missing_files)}"
         )
 
 
-def _inscriptible(chemin: Path) -> bool:
+def _is_writable(path: Path) -> bool:
     """Couture minimale : les tests substituent ce predicat.
 
     `os.access` ne rend pas un verdict fiable sous Windows, ou les droits ne se
@@ -357,18 +357,18 @@ def _inscriptible(chemin: Path) -> bool:
     le test veut eprouver — le refus et son absence d'effet — sans pretendre
     reproduire une permission POSIX.
     """
-    return os.access(chemin, os.W_OK)
+    return os.access(path, os.W_OK)
 
 
-def _verifier_racine_utilisable(racine: Racine) -> None:
+def _check_usable_root(root: Root) -> None:
     """PC5. La racine designee existe et est inscriptible."""
-    if not racine.resolue.is_dir():
-        raise RefusPrecondition(f"PC5 : racine introuvable : {racine.resolue}")
-    if not _inscriptible(racine.resolue):
-        raise RefusPrecondition(f"PC5 : racine non inscriptible : {racine.resolue}")
+    if not root.resolved.is_dir():
+        raise PreconditionRefused(f"PC5 : racine introuvable : {root.resolved}")
+    if not _is_writable(root.resolved):
+        raise PreconditionRefused(f"PC5 : racine non inscriptible : {root.resolved}")
 
 
-def _est_admin_reel() -> bool:
+def _is_real_admin() -> bool:
     """Couture minimale : les tests substituent ce predicat.
 
     Le contrat §5 retient `euid == 0` parce qu'il est deterministe et
@@ -380,10 +380,10 @@ def _est_admin_reel() -> bool:
     return geteuid is not None and geteuid() == 0
 
 
-def _verifier_privileges() -> None:
+def _check_privileges() -> None:
     """PC6. Mode reel seulement, evaluee AVANT TOUT EFFET."""
-    if not _est_admin_reel():
-        raise RefusPrecondition(
+    if not _is_real_admin():
+        raise PreconditionRefused(
             "PC6 : privileges d'administration requis en mode reel "
             "(euid 0 sur POSIX)"
         )
@@ -393,10 +393,10 @@ def _verifier_privileges() -> None:
 #: d'un processus non interactif. Ce sont des INDICES DE RECHERCHE, jamais une
 #: autorite : ce qui compte est le resultat de la resolution, et son absence
 #: fait refuser. Le contrat n'inscrit aucun chemin absolu comme norme.
-_INDICES_DE_RECHERCHE_SHELL: Final = ("/usr/sbin", "/sbin")
+_SHELL_SEARCH_HINTS: Final = ("/usr/sbin", "/sbin")
 
 
-def _resoudre_shell_non_connectable() -> str | None:
+def _resolve_nologin_shell() -> str | None:
     """PC8. Resout l'executable rendant le compte non connectable.
 
     Strategie, volontairement la plus petite possible : chercher `nologin` dans
@@ -404,32 +404,32 @@ def _resoudre_shell_non_connectable() -> str | None:
     d'indices ci-dessus. Aucune liste de distributions, aucun chemin absolu
     retenu d'avance : si rien n'est trouve, la precondition refuse.
     """
-    trouve = shutil.which("nologin")
-    if trouve is not None:
-        return trouve
-    chemin = os.pathsep.join(
-        [os.environ.get("PATH", ""), *_INDICES_DE_RECHERCHE_SHELL]
+    found = shutil.which("nologin")
+    if found is not None:
+        return found
+    path = os.pathsep.join(
+        [os.environ.get("PATH", ""), *_SHELL_SEARCH_HINTS]
     )
-    return shutil.which("nologin", path=chemin)
+    return shutil.which("nologin", path=path)
 
 
-def _verifier_compte_non_connectable() -> str:
+def _check_nologin_account() -> str:
     """PC8. Mode reel seulement, evaluee AVANT TOUT EFFET.
 
     Rend le chemin resolu, que l'appelant transporte jusqu'a la creation du
     compte : il n'y a **qu'une seule resolution**, et aucune recherche
     divergente plus tard.
     """
-    shell = _resoudre_shell_non_connectable()
+    shell = _resolve_nologin_shell()
     if shell is None:
-        raise RefusPrecondition(
+        raise PreconditionRefused(
             "PC8 : aucun executable `nologin` resolvable sur la cible ; le "
             "compte ne pourrait pas etre rendu non connectable"
         )
     return shell
 
 
-def _verifier_cible_destructive(cible: Path, racine: Path) -> None:
+def _check_destructive_target(target: Path, root: Path) -> None:
     """Garde destructive du contrat §8.3quater.
 
     La cible resolue doit etre un descendant **strict** de la racine resolue.
@@ -441,10 +441,10 @@ def _verifier_cible_destructive(cible: Path, racine: Path) -> None:
     `<racine>/opt/boilerack` symbolique faisant porter la suppression hors de la
     racine.
     """
-    resolue = Path(cible).resolve()
-    if racine not in resolue.parents:
-        raise RefusPrecondition(
-            f"suppression refusee : {resolue} n'est pas sous la racine {racine}"
+    resolved = Path(target).resolve()
+    if root not in resolved.parents:
+        raise PreconditionRefused(
+            f"suppression refusee : {resolved} n'est pas sous la racine {root}"
         )
 
 
@@ -453,7 +453,7 @@ def _verifier_cible_destructive(cible: Path, racine: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def construire_venv_reel(venv: Path, checkout: Path) -> None:
+def build_venv_real(venv: Path, checkout: Path) -> None:
     """Cree le venv puis y installe Boilerack depuis le checkout.
 
     **CETTE ETAPE N'EST PAS HORS LIGNE.** `pip` recupere le moteur de
@@ -465,8 +465,8 @@ def construire_venv_reel(venv: Path, checkout: Path) -> None:
     creer. Aucun `systemctl`, aucun `useradd`, aucune autre commande.
     """
     _venv_stdlib.create(venv, with_pip=True, clear=True)
-    binaire = "Scripts" if os.name == "nt" else "bin"
-    python = venv / binaire / ("python.exe" if os.name == "nt" else "python")
+    bin_dir = "Scripts" if os.name == "nt" else "bin"
+    python = venv / bin_dir / ("python.exe" if os.name == "nt" else "python")
     subprocess.run(
         [str(python), "-m", "pip", "install", "--quiet", str(checkout)],
         check=True,
@@ -475,31 +475,31 @@ def construire_venv_reel(venv: Path, checkout: Path) -> None:
     )
 
 
-def _identite_existe(genre: str, nom: str) -> bool:
+def _identity_exists(kind: str, name: str) -> bool:
     """Couture minimale : les tests substituent ce predicat.
 
     Le contrat §8.3bis dit « cree si absent » : constater l'absence est donc un
     acte a part entiere. `grp` et `pwd` sont POSIX ; hors POSIX le mode reel n'a
     pas de sens et la question ne se pose pas.
     """
-    if genre == "groupe":
+    if kind == "group":
         import grp
 
         try:
-            grp.getgrnam(nom)
+            grp.getgrnam(name)
         except KeyError:
             return False
         return True
     import pwd
 
     try:
-        pwd.getpwnam(nom)
+        pwd.getpwnam(name)
     except KeyError:
         return False
     return True
 
 
-def _appliquer_actes_reels(actes: Sequence[ActeSysteme], racine: Path) -> None:
+def _apply_real_acts(acts: Sequence[SystemAct], root: Path) -> None:
     """Applique les actes systeme. MODE REEL UNIQUEMENT.
 
     Fonction volontairement mince. Contrat §20 : le comportement d'un `useradd`
@@ -514,31 +514,31 @@ def _appliquer_actes_reels(actes: Sequence[ActeSysteme], racine: Path) -> None:
     Le **shell** du compte est celui que PC8 a resolu, transporte par la valeur
     de l'acte : il n'y a **aucune seconde resolution**.
     """
-    for acte in actes:
-        if acte.genre == "groupe":
-            if not _identite_existe("groupe", acte.cible):
-                subprocess.run(["groupadd", "--system", acte.cible], check=True)
-        elif acte.genre == "utilisateur":
-            if not _identite_existe("utilisateur", acte.cible):
+    for act in acts:
+        if act.kind == "group":
+            if not _identity_exists("group", act.target):
+                subprocess.run(["groupadd", "--system", act.target], check=True)
+        elif act.kind == "user":
+            if not _identity_exists("user", act.target):
                 subprocess.run(
                     ["useradd", "--system", "--no-create-home", "--shell",
-                     acte.valeur, "--gid", GROUPE, acte.cible],
+                     act.value, "--gid", GROUP, act.target],
                     check=True,
                 )
-        elif acte.genre == "proprietaire":
-            shutil.chown(racine / acte.cible, *_proprietaire(acte.valeur))
-        elif acte.genre == "mode":
-            os.chmod(racine / acte.cible, int(acte.valeur, 8))
+        elif act.kind == "owner":
+            shutil.chown(root / act.target, *_split_owner(act.value))
+        elif act.kind == "mode":
+            os.chmod(root / act.target, int(act.value, 8))
         else:
-            raise ValueError(f"genre d'acte inconnu : {acte.genre!r}")
+            raise ValueError(f"genre d'acte inconnu : {act.kind!r}")
 
 
-def _proprietaire(valeur: str) -> tuple[str, str | None]:
+def _split_owner(value: str) -> tuple[str, str | None]:
     """Decoupe `user` ou `user:group`."""
-    if ":" in valeur:
-        utilisateur, groupe = valeur.split(":", 1)
-        return utilisateur, groupe
-    return valeur, None
+    if ":" in value:
+        user, group = value.split(":", 1)
+        return user, group
+    return value, None
 
 
 # ---------------------------------------------------------------------------
@@ -546,24 +546,24 @@ def _proprietaire(valeur: str) -> tuple[str, str | None]:
 # ---------------------------------------------------------------------------
 
 
-def _actes_de_metadonnees(table: Sequence[tuple[str, str, str]]) -> list[ActeSysteme]:
+def _metadata_acts(table: Sequence[tuple[str, str, str]]) -> list[SystemAct]:
     """Traduit une table de §7 en actes, proprietaire d'abord puis mode."""
-    actes: list[ActeSysteme] = []
-    for cible, proprietaire, mode in table:
-        actes.append(ActeSysteme(genre="proprietaire", cible=cible, valeur=proprietaire))
-        actes.append(ActeSysteme(genre="mode", cible=cible, valeur=mode))
-    return actes
+    acts: list[SystemAct] = []
+    for target, owner, mode in table:
+        acts.append(SystemAct(kind="owner", target=target, value=owner))
+        acts.append(SystemAct(kind="mode", target=target, value=mode))
+    return acts
 
 
-def installer(
+def install(
     checkout: Path | str,
-    racine: Path | str,
-    actes_ouverts: bool = False,
-    racine_systeme: Path | None = None,
-    construire_venv: Callable[[Path, Path], None] = construire_venv_reel,
-    appliquer_actes: Callable[[Sequence[ActeSysteme], Path], None] | None = None,
-    version_python: tuple[int, ...] | None = None,
-) -> Resultat:
+    root: Path | str,
+    acts_allowed: bool = False,
+    system_root: Path | None = None,
+    build_venv: Callable[[Path, Path], None] = build_venv_real,
+    apply_acts: Callable[[Sequence[SystemAct], Path], None] | None = None,
+    python_version: tuple[int, ...] | None = None,
+) -> Outcome:
     """Installe Boilerack sous `racine`, dans l'ordre exact du contrat §8.3.
 
     Toutes les preconditions passent AVANT le moindre effet. Ensuite seulement,
@@ -581,56 +581,56 @@ def installer(
     explicitement l'etat residuel d'un echec tardif.
     """
     # --- Preconditions : aucun effet ---------------------------------------
-    racine_classee = classer_racine(racine, racine_systeme)
-    _verifier_combinaison(racine_classee, actes_ouverts)
-    _verifier_version_python(version_python)
+    classified_root = classify_root(root, system_root)
+    _check_combination(classified_root, acts_allowed)
+    _check_python_version(python_version)
     checkout = Path(checkout)
-    _verifier_checkout(checkout)
-    _verifier_racine_utilisable(racine_classee)
-    shell = SHELL_NON_RESOLU
-    if actes_ouverts:
-        _verifier_privileges()
-        shell = _verifier_compte_non_connectable()
+    _check_checkout(checkout)
+    _check_usable_root(classified_root)
+    shell = SHELL_UNRESOLVED
+    if acts_allowed:
+        _check_privileges()
+        shell = _check_nologin_account()
 
     # --- FRONTIERE : les effets commencent ici -----------------------------
-    base = racine_classee.resolue
-    if appliquer_actes is None:
-        appliquer_actes = _appliquer_actes_reels
+    base = classified_root.resolved
+    if apply_acts is None:
+        apply_acts = _apply_real_acts
     messages: list[str] = []
 
     # 2. Identite. En mode synthetique elle est DECLAREE, jamais creee.
     # Elle precede l'appropriation (§8.3bis) : un changement de proprietaire vers
     # `root:boilerack` echoue si le groupe n'existe pas encore. L'acte
-    # `utilisateur` porte le shell resolu par PC8, ou `SHELL_NON_RESOLU` en mode
+    # `utilisateur` porte le shell resolu par PC8, ou `SHELL_UNRESOLVED` en mode
     # synthetique, ou aucune resolution n'a lieu.
-    actes: list[ActeSysteme] = [
-        ActeSysteme(genre="groupe", cible=GROUPE, valeur="cree si absent"),
-        ActeSysteme(genre="utilisateur", cible=UTILISATEUR, valeur=shell),
+    acts: list[SystemAct] = [
+        SystemAct(kind="group", target=GROUP, value="cree si absent"),
+        SystemAct(kind="user", target=USER, value=shell),
     ]
 
     # 3. Repertoires hors venv.
-    for relatif in REPERTOIRES_HORS_VENV:
-        (base / relatif).mkdir(parents=True, exist_ok=True)
+    for relative in DIRECTORIES_OUTSIDE_VENV:
+        (base / relative).mkdir(parents=True, exist_ok=True)
 
     # 4 et 5. Contenus de l'exploitant : deposes SI ABSENTS SEULEMENT.
     messages.append(
-        _deposer_si_absent(
-            base / CHEMIN_CONFIG, (checkout / SOURCE_CONFIG).read_bytes(), "configuration"
+        _deposit_if_absent(
+            base / CONFIG_PATH, (checkout / CONFIG_SOURCE).read_bytes(), "configuration"
         )
     )
     messages.append(
-        _deposer_si_absent(
-            base / CHEMIN_SECRET, MODELE_ENVIRONNEMENT.encode("utf-8"), "environnement"
+        _deposit_if_absent(
+            base / SECRET_PATH, ENVIRONMENT_TEMPLATE.encode("utf-8"), "environnement"
         )
     )
 
     # 6. Unite : TOUJOURS redeposee, copie octet pour octet du checkout.
-    (base / CHEMIN_UNITE).write_bytes((checkout / SOURCE_UNITE).read_bytes())
+    (base / UNIT_PATH).write_bytes((checkout / UNIT_SOURCE).read_bytes())
 
     # 7. Metadonnees du groupe A.
-    actes.extend(_actes_de_metadonnees(METADONNEES_GROUPE_A))
-    if actes_ouverts:
-        appliquer_actes(tuple(actes), base)
+    acts.extend(_metadata_acts(METADATA_GROUP_A))
+    if acts_allowed:
+        apply_acts(tuple(acts), base)
 
     # 8. SEULE ETAPE DESTRUCTIVE : le venv est detruit puis recree.
     #
@@ -641,36 +641,36 @@ def installer(
     # Le `umask` de §8.3ter couvre la SEULE creation du venv et l'installation du
     # paquet, et il est restaure succes ou echec : la destruction, elle, reste en
     # dehors de sa portee.
-    venv = base / CHEMIN_VENV
-    _verifier_cible_destructive(venv, base)
+    venv = base / VENV_PATH
+    _check_destructive_target(venv, base)
     if venv.exists():
         shutil.rmtree(venv)
-    umask_anterieur = os.umask(UMASK_ETAPE_VENV)
+    previous_umask = os.umask(VENV_STEP_UMASK)
     try:
-        construire_venv(venv, checkout)
+        build_venv(venv, checkout)
     finally:
-        os.umask(umask_anterieur)
+        os.umask(previous_umask)
 
     # 9. Metadonnees du groupe B, apres creation reussie du venv.
-    actes_b = _actes_de_metadonnees(METADONNEES_GROUPE_B)
-    actes.extend(actes_b)
-    if actes_ouverts:
-        appliquer_actes(tuple(actes_b), base)
+    acts_b = _metadata_acts(METADATA_GROUP_B)
+    acts.extend(acts_b)
+    if acts_allowed:
+        apply_acts(tuple(acts_b), base)
 
     # 10. Restitution.
     messages.append(
         "la configuration deposee est un EXEMPLE : relisez-la avant tout demarrage"
     )
-    return Resultat(
-        code=CODE_SUCCES,
-        racine=racine_classee,
-        actes_systeme=tuple(actes),
-        actes_humains=ACTES_HUMAINS_INSTALLATION,
+    return Outcome(
+        code=CODE_SUCCESS,
+        root=classified_root,
+        system_acts=tuple(acts),
+        human_steps=HUMAN_STEPS_INSTALL,
         messages=tuple(messages),
     )
 
 
-def _deposer_si_absent(cible: Path, contenu: bytes, quoi: str) -> str:
+def _deposit_if_absent(target: Path, content: bytes, what: str) -> str:
     """Ecrit `contenu` seulement si `cible` est absente. Rend un message.
 
     PRESERVER N'EST PAS ECHOUER (contrat §9.2) : trouver le fichier en place est
@@ -678,17 +678,17 @@ def _deposer_si_absent(cible: Path, contenu: bytes, quoi: str) -> str:
     sont ensuite reappliquees (contrat §9.1) ; le contenu, lui, n'est ni ecrase,
     ni fusionne, ni corrige.
     """
-    if entree_existe(cible):
-        return f"{quoi} existante preservee : {cible}"
-    cible.write_bytes(contenu)
-    return f"{quoi} initiale deposee : {cible}"
+    if entry_exists(target):
+        return f"{what} existante preservee : {target}"
+    target.write_bytes(content)
+    return f"{what} initiale deposee : {target}"
 
 
-def desinstaller(
-    racine: Path | str,
-    actes_ouverts: bool = False,
-    racine_systeme: Path | None = None,
-) -> Resultat:
+def uninstall(
+    root: Path | str,
+    acts_allowed: bool = False,
+    system_root: Path | None = None,
+) -> Outcome:
     """Desinstalle Boilerack. Supprime le programme, preserve l'exploitant.
 
     Supprime `/opt/boilerack` — venv compris — et l'unite. **Preserve**
@@ -702,26 +702,26 @@ def desinstaller(
 
     Idempotente : une seconde execution ne trouve rien a supprimer et reussit.
     """
-    racine_classee = classer_racine(racine, racine_systeme)
-    _verifier_combinaison(racine_classee, actes_ouverts)
-    _verifier_racine_utilisable(racine_classee)
+    classified_root = classify_root(root, system_root)
+    _check_combination(classified_root, acts_allowed)
+    _check_usable_root(classified_root)
 
-    base = racine_classee.resolue
-    lien = base / CHEMIN_LIEN_ACTIVATION
-    if entree_existe(lien):
-        raise RefusPrecondition(
-            f"l'unite parait activee : {lien} existe. Desactivez-la d'abord : "
-            f"{_COMMANDE_DESACTIVATION}"
+    base = classified_root.resolved
+    link = base / ENABLE_LINK_PATH
+    if entry_exists(link):
+        raise PreconditionRefused(
+            f"l'unite parait activee : {link} existe. Desactivez-la d'abord : "
+            f"{_DISABLE_COMMAND}"
         )
 
     # Garde de §8.3quater sur les DEUX cibles supprimees ici, avant toute
     # suppression : si l'une resout hors de la racine, rien n'est supprime.
-    opt = base / CHEMIN_OPT
-    unite = base / CHEMIN_UNITE
+    opt = base / OPT_PATH
+    unit = base / UNIT_PATH
     if opt.exists():
-        _verifier_cible_destructive(opt, base)
-    if entree_existe(unite):
-        _verifier_cible_destructive(unite, base)
+        _check_destructive_target(opt, base)
+    if entry_exists(unit):
+        _check_destructive_target(unit, base)
 
     # --- FRONTIERE : les effets commencent ici -----------------------------
     messages: list[str] = []
@@ -731,21 +731,21 @@ def desinstaller(
     else:
         messages.append(f"rien a supprimer : {opt} est absent")
 
-    if entree_existe(unite):
-        unite.unlink()
-        messages.append(f"unite supprimee : {unite}")
+    if entry_exists(unit):
+        unit.unlink()
+        messages.append(f"unite supprimee : {unit}")
     else:
-        messages.append(f"rien a supprimer : {unite} est absente")
+        messages.append(f"rien a supprimer : {unit} est absente")
 
     messages.append(
-        f"preserves : {base / CHEMIN_ETC}, sa configuration, son secret, "
-        f"l'utilisateur et le groupe {UTILISATEUR}"
+        f"preserves : {base / ETC_PATH}, sa configuration, son secret, "
+        f"l'utilisateur et le groupe {USER}"
     )
-    return Resultat(
-        code=CODE_SUCCES,
-        racine=racine_classee,
-        actes_systeme=(),
-        actes_humains=ACTES_HUMAINS_DESINSTALLATION,
+    return Outcome(
+        code=CODE_SUCCESS,
+        root=classified_root,
+        system_acts=(),
+        human_steps=HUMAN_STEPS_UNINSTALL,
         messages=tuple(messages),
     )
 
@@ -773,24 +773,24 @@ def build_parser() -> argparse.ArgumentParser:
             "jamais systemctl."
         ),
     )
-    sous = parser.add_subparsers(dest="commande", required=True, metavar="COMMANDE")
+    subparsers = parser.add_subparsers(dest="cmd", required=True, metavar="COMMANDE")
 
-    installation = sous.add_parser("install", help="installe Boilerack")
-    installation.add_argument(
+    install_parser = subparsers.add_parser("install", help="installe Boilerack")
+    install_parser.add_argument(
         "--checkout",
         required=True,
         metavar="CHEMIN",
         help="repertoire du checkout Boilerack (obligatoire)",
     )
-    _ajouter_options_communes(installation)
+    _add_common_options(install_parser)
 
-    desinstallation = sous.add_parser("uninstall", help="desinstalle Boilerack")
-    _ajouter_options_communes(desinstallation)
+    uninstall_parser = subparsers.add_parser("uninstall", help="desinstalle Boilerack")
+    _add_common_options(uninstall_parser)
 
     return parser
 
 
-def _ajouter_options_communes(parser: argparse.ArgumentParser) -> None:
+def _add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--root",
         required=True,
@@ -812,51 +812,51 @@ def _ajouter_options_communes(parser: argparse.ArgumentParser) -> None:
 
 def main(
     argv: Sequence[str] | None = None,
-    racine_systeme: Path | None = None,
-    construire_venv: Callable[[Path, Path], None] = construire_venv_reel,
-    appliquer_actes: Callable[[Sequence[ActeSysteme], Path], None] | None = None,
+    system_root: Path | None = None,
+    build_venv: Callable[[Path, Path], None] = build_venv_real,
+    apply_acts: Callable[[Sequence[SystemAct], Path], None] | None = None,
 ) -> int:
     """Analyse, valide, agit, rend le resultat logique. Ne quitte jamais le processus.
 
-    `racine_systeme`, `construire_venv` et `appliquer_actes` sont les coutures
+    `system_root`, `build_venv` et `apply_acts` sont les coutures
     privees decrites en tete de module. Aucune n'est atteignable depuis la ligne
     de commande.
     """
     arguments = build_parser().parse_args(argv)
 
     try:
-        if arguments.commande == "install":
-            resultat = installer(
+        if arguments.cmd == "install":
+            outcome = install(
                 checkout=arguments.checkout,
-                racine=arguments.root,
-                actes_ouverts=arguments.allow_system_acts,
-                racine_systeme=racine_systeme,
-                construire_venv=construire_venv,
-                appliquer_actes=appliquer_actes,
+                root=arguments.root,
+                acts_allowed=arguments.allow_system_acts,
+                system_root=system_root,
+                build_venv=build_venv,
+                apply_acts=apply_acts,
             )
         else:
-            resultat = desinstaller(
-                racine=arguments.root,
-                actes_ouverts=arguments.allow_system_acts,
-                racine_systeme=racine_systeme,
+            outcome = uninstall(
+                root=arguments.root,
+                acts_allowed=arguments.allow_system_acts,
+                system_root=system_root,
             )
-    except RefusPrecondition as refus:
+    except PreconditionRefused as refusal:
         # Pas de trace d'appels : la faute est dans l'invocation, une pile
         # designerait le code et n'apprendrait rien a qui tape une commande.
-        print(f"{_PROG}: refus : {refus}", file=sys.stderr)
-        return CODE_REFUS
+        print(f"{_PROG}: refus : {refusal}", file=sys.stderr)
+        return CODE_REFUSED
 
-    for message in resultat.messages:
+    for message in outcome.messages:
         print(f"{_PROG}: {message}")
-    if resultat.actes_systeme:
-        etiquette = "executes" if arguments.allow_system_acts else "declares, non executes"
-        print(f"{_PROG}: actes systeme {etiquette} :")
-        for acte in resultat.actes_systeme:
-            print(f"  {acte.genre} {acte.cible} {acte.valeur}")
+    if outcome.system_acts:
+        label = "executes" if arguments.allow_system_acts else "declares, non executes"
+        print(f"{_PROG}: actes systeme {label} :")
+        for act in outcome.system_acts:
+            print(f"  {act.kind} {act.target} {act.value}")
     print(f"{_PROG}: actes humains restants, a executer vous-meme :")
-    for commande in resultat.actes_humains:
-        print(f"  {commande}")
-    return resultat.code
+    for cmd in outcome.human_steps:
+        print(f"  {cmd}")
+    return outcome.code
 
 
 if __name__ == "__main__":  # pragma: no cover

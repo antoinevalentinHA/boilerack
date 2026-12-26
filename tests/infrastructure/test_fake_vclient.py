@@ -92,10 +92,10 @@ def test_reponse_programmee_non_consommee() -> None:
 def test_timeout_en_lecture() -> None:
     fake = _fake()
     fake.expect_read("get_value", result=ReadResult(TransportStatus.TIMEOUT))
-    resultat = fake.read("get_value")
-    assert resultat.status is TransportStatus.TIMEOUT
-    assert resultat.value is None
-    assert resultat.ok is False
+    outcome = fake.read("get_value")
+    assert outcome.status is TransportStatus.TIMEOUT
+    assert outcome.value is None
+    assert outcome.ok is False
 
 
 def test_demon_indisponible_en_ecriture() -> None:
@@ -103,8 +103,8 @@ def test_demon_indisponible_en_ecriture() -> None:
     fake.expect_write(
         "set_value", 50, result=WriteResult(TransportStatus.DAEMON_UNREACHABLE)
     )
-    resultat = fake.write("set_value", 50)
-    assert resultat.status is TransportStatus.DAEMON_UNREACHABLE
+    outcome = fake.write("set_value", 50)
+    assert outcome.status is TransportStatus.DAEMON_UNREACHABLE
 
 
 def test_sortie_invalide_en_lecture() -> None:
@@ -113,10 +113,10 @@ def test_sortie_invalide_en_lecture() -> None:
         "get_value",
         result=ReadResult(TransportStatus.UNUSABLE_OUTPUT, raw="---"),
     )
-    resultat = fake.read("get_value")
-    assert resultat.status is TransportStatus.UNUSABLE_OUTPUT
-    assert resultat.value is None
-    assert resultat.raw == "---"
+    outcome = fake.read("get_value")
+    assert outcome.status is TransportStatus.UNUSABLE_OUTPUT
+    assert outcome.value is None
+    assert outcome.raw == "---"
 
 
 def test_latence_virtuelle_fait_avancer_l_horloge_sans_attente() -> None:
@@ -124,9 +124,9 @@ def test_latence_virtuelle_fait_avancer_l_horloge_sans_attente() -> None:
     fake = FakeVClient(clock)
     fake.expect_read("get_value", returns=1.0, latency=2.5)
 
-    debut = clock.monotonic()
+    started_at = clock.monotonic()
     fake.read("get_value")
-    assert clock.monotonic() - debut == 2.5
+    assert clock.monotonic() - started_at == 2.5
 
 
 def test_operation_bloquee_jusqu_au_depassement_d_un_budget() -> None:
@@ -145,7 +145,7 @@ def test_operation_bloquee_jusqu_au_depassement_d_un_budget() -> None:
     )
 
     echeance = clock.monotonic() + budget_secondes
-    resultat = fake.read("get_value")
+    outcome = fake.read("get_value")
 
-    assert resultat.status is TransportStatus.TIMEOUT
+    assert outcome.status is TransportStatus.TIMEOUT
     assert clock.monotonic() > echeance  # le budget est depasse

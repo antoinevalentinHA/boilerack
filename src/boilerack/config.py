@@ -88,15 +88,15 @@ EVIDENCE_DIR_ENV_VAR: Final = "BOILERACK_G2_EVIDENCE_DIR"
 _TABLES: Final = ("mqtt", "vclient", "read_surface", "transaction_surface")
 
 #: Les quatorze cles publiques, par table.
-_CLES_MQTT: Final = ("host", "port", "client_id", "keepalive", "username", "tls")
-_CLES_VCLIENT: Final = ("executable", "host", "port", "read_timeout_s")
-_CLES_READ_SURFACE: Final = ("prefix", "snapshot_period_s", "heartbeat_period_s")
-_CLES_TRANSACTION_SURFACE: Final = ("enabled",)
+_MQTT_KEYS: Final = ("host", "port", "client_id", "keepalive", "username", "tls")
+_VCLIENT_KEYS: Final = ("executable", "host", "port", "read_timeout_s")
+_READ_SURFACE_KEYS: Final = ("prefix", "snapshot_period_s", "heartbeat_period_s")
+_TRANSACTION_SURFACE_KEYS: Final = ("enabled",)
 
 #: Cles refusees NOMMEMENT dans `[mqtt]`, avec leur motif. Un message dedie vaut
 #: mieux qu'un « cle inconnue » generique : celui qui les ecrit a une intention
 #: precise et merite d'apprendre pourquoi elle est refusee.
-_REFUS_MQTT: Final = {
+_MQTT_REFUSALS: Final = {
     "password": (
         f"le mot de passe ne se met jamais dans un fichier ; utilisez la "
         f"variable d'environnement {PASSWORD_ENV_VAR}"
@@ -108,7 +108,7 @@ _REFUS_MQTT: Final = {
 #: Valeur entiere signifiant « battement desactive ». TOML n'a pas de valeur
 #: nulle ; il faut donc une convention, et celle-ci est sans ambiguite : zero
 #: seconde n'a aucune interpretation utile comme periode.
-_HEARTBEAT_DESACTIVE: Final = 0
+_HEARTBEAT_DISABLED: Final = 0
 
 
 class ConfigurationError(Exception):
@@ -128,45 +128,45 @@ class ConfigurationError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _ou(table: str, cle: str) -> str:
-    return f"[{table}].{cle}"
+def _where(table: str, key: str) -> str:
+    return f"[{table}].{key}"
 
 
-def _exiger_str(table: str, cle: str, valeur: Any) -> str:
-    if type(valeur) is not str:
+def _require_str(table: str, key: str, value: Any) -> str:
+    if type(value) is not str:
         raise ConfigurationError(
-            f"{_ou(table, cle)} doit etre une chaine, pas {type(valeur).__name__}"
+            f"{_where(table, key)} doit etre une chaine, pas {type(value).__name__}"
         )
-    return valeur
+    return value
 
 
-def _exiger_int(table: str, cle: str, valeur: Any) -> int:
+def _require_int(table: str, key: str, value: Any) -> int:
     """Refuse le booleen : `isinstance(True, int)` vaut `True` en Python."""
-    if type(valeur) is not int:
+    if type(value) is not int:
         raise ConfigurationError(
-            f"{_ou(table, cle)} doit etre un entier, pas {type(valeur).__name__}"
+            f"{_where(table, key)} doit etre un entier, pas {type(value).__name__}"
         )
-    return valeur
+    return value
 
 
-def _exiger_bool(table: str, cle: str, valeur: Any) -> bool:
-    if type(valeur) is not bool:
+def _require_bool(table: str, key: str, value: Any) -> bool:
+    if type(value) is not bool:
         raise ConfigurationError(
-            f"{_ou(table, cle)} doit etre un booleen, pas {type(valeur).__name__}"
+            f"{_where(table, key)} doit etre un booleen, pas {type(value).__name__}"
         )
-    return valeur
+    return value
 
 
-def _exiger_nombre(table: str, cle: str, valeur: Any) -> float:
+def _require_number(table: str, key: str, value: Any) -> float:
     """Accepte un entier ou un flottant TOML, refuse le booleen.
 
     Ecrire `10` pour une duree ronde est naturel ; TOML distingue les deux types
     a la lecture, donc la tolerance ne cree aucune ambiguite.
     """
-    if type(valeur) is int or type(valeur) is float:
-        return float(valeur)
+    if type(value) is int or type(value) is float:
+        return float(value)
     raise ConfigurationError(
-        f"{_ou(table, cle)} doit etre un nombre, pas {type(valeur).__name__}"
+        f"{_where(table, key)} doit etre un nombre, pas {type(value).__name__}"
     )
 
 
@@ -175,50 +175,50 @@ def _exiger_nombre(table: str, cle: str, valeur: Any) -> float:
 # ---------------------------------------------------------------------------
 
 
-def _lire_toml(chemin: Path) -> Mapping[str, Any]:
+def _read_toml(path: Path) -> Mapping[str, Any]:
     try:
-        with chemin.open("rb") as fichier:
-            return tomllib.load(fichier)
+        with path.open("rb") as file:
+            return tomllib.load(file)
     except FileNotFoundError:
-        raise ConfigurationError(f"fichier introuvable : {chemin}") from None
+        raise ConfigurationError(f"fichier introuvable : {path}") from None
     except IsADirectoryError:
-        raise ConfigurationError(f"n'est pas un fichier : {chemin}") from None
+        raise ConfigurationError(f"n'est pas un fichier : {path}") from None
     except PermissionError:
-        raise ConfigurationError(f"fichier illisible : {chemin}") from None
-    except tomllib.TOMLDecodeError as erreur:
-        raise ConfigurationError(f"TOML invalide dans {chemin} : {erreur}") from None
-    except OSError as erreur:
-        raise ConfigurationError(f"lecture impossible de {chemin} : {erreur}") from None
+        raise ConfigurationError(f"fichier illisible : {path}") from None
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigurationError(f"TOML invalide dans {path} : {error}") from None
+    except OSError as error:
+        raise ConfigurationError(f"lecture impossible de {path} : {error}") from None
 
 
-def _table(document: Mapping[str, Any], nom: str) -> Mapping[str, Any]:
+def _table(document: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     """Rend la table demandee, ou une table vide si elle est absente."""
-    valeur = document.get(nom, {})
-    if not isinstance(valeur, dict):
-        raise ConfigurationError(f"[{nom}] doit etre une table")
-    return valeur
+    value = document.get(name, {})
+    if not isinstance(value, dict):
+        raise ConfigurationError(f"[{name}] doit etre une table")
+    return value
 
 
-def _verifier_tables(document: Mapping[str, Any]) -> None:
-    inconnues = sorted(set(document) - set(_TABLES))
-    if inconnues:
+def _check_tables(document: Mapping[str, Any]) -> None:
+    unknown = sorted(set(document) - set(_TABLES))
+    if unknown:
         raise ConfigurationError(
-            f"table inconnue : {', '.join('[' + n + ']' for n in inconnues)}"
+            f"table inconnue : {', '.join('[' + n + ']' for n in unknown)}"
         )
 
 
-def _verifier_cles(table: str, contenu: Mapping[str, Any], connues: tuple[str, ...]) -> None:
-    for cle in sorted(contenu):
-        motif = _REFUS_MQTT.get(cle) if table == "mqtt" else None
-        if motif is not None:
-            raise ConfigurationError(f"{_ou(table, cle)} est interdit : {motif}")
-        if cle not in connues:
-            raise ConfigurationError(f"cle inconnue : {_ou(table, cle)}")
+def _check_keys(table: str, content: Mapping[str, Any], known: tuple[str, ...]) -> None:
+    for key in sorted(content):
+        why = _MQTT_REFUSALS.get(key) if table == "mqtt" else None
+        if why is not None:
+            raise ConfigurationError(f"{_where(table, key)} est interdit : {why}")
+        if key not in known:
+            raise ConfigurationError(f"cle inconnue : {_where(table, key)}")
 
 
-def _exiger_presence(table: str, contenu: Mapping[str, Any], cle: str) -> None:
-    if cle not in contenu:
-        raise ConfigurationError(f"{_ou(table, cle)} est obligatoire")
+def _require_present(table: str, content: Mapping[str, Any], key: str) -> None:
+    if key not in content:
+        raise ConfigurationError(f"{_where(table, key)} est obligatoire")
 
 
 # ---------------------------------------------------------------------------
@@ -226,13 +226,13 @@ def _exiger_presence(table: str, contenu: Mapping[str, Any], cle: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-#: Le type rendu par la fabrique passee a `_construire`. Sans lui, la fonction
+#: Le type rendu par la fabrique passee a `_build`. Sans lui, la fonction
 #: rendrait `Any`, et chaque appelant declarant un type concret le dissimulerait.
 _T = TypeVar("_T")
 
 
-def _construire(
-    table: str, fabrique: Callable[..., _T], arguments: dict[str, Any]
+def _build(
+    table: str, factory: Callable[..., _T], arguments: dict[str, Any]
 ) -> _T:
     """Delegue la validation des valeurs aux structures existantes.
 
@@ -242,12 +242,12 @@ def _construire(
     message d'origine nomme deja le champ fautif.
     """
     try:
-        return fabrique(**arguments)
-    except ValueError as erreur:
-        raise ConfigurationError(f"[{table}] : {erreur}") from None
+        return factory(**arguments)
+    except ValueError as error:
+        raise ConfigurationError(f"[{table}] : {error}") from None
 
 
-def _lire_atelier_de_preuve() -> str | None:
+def _read_evidence_dir() -> str | None:
     """Lit l'interrupteur de campagne `G.2`, une seule fois.
 
     Absent : `None`, et aucun puits de preuve ne sera construit — c'est le cas
@@ -258,11 +258,11 @@ def _lire_atelier_de_preuve() -> str | None:
 
     Une valeur vide vaut ABSENCE : un interrupteur vide n'active rien.
     """
-    valeur = os.environ.get(EVIDENCE_DIR_ENV_VAR)
-    return valeur or None
+    value = os.environ.get(EVIDENCE_DIR_ENV_VAR)
+    return value or None
 
 
-def _lire_secret() -> str | None:
+def _read_secret() -> str | None:
     """Lit la variable d'environnement du SECRET, une seule fois.
 
     Absente : aucun mot de passe. Presente : sa valeur, telle quelle, sans
@@ -273,72 +273,72 @@ def _lire_secret() -> str | None:
     return os.environ.get(PASSWORD_ENV_VAR)
 
 
-def _mqtt(contenu: Mapping[str, Any]) -> MqttConfig:
-    _verifier_cles("mqtt", contenu, _CLES_MQTT)
-    _exiger_presence("mqtt", contenu, "host")
+def _mqtt(content: Mapping[str, Any]) -> MqttConfig:
+    _check_keys("mqtt", content, _MQTT_KEYS)
+    _require_present("mqtt", content, "host")
 
-    arguments: dict[str, Any] = {"host": _exiger_str("mqtt", "host", contenu["host"])}
+    arguments: dict[str, Any] = {"host": _require_str("mqtt", "host", content["host"])}
     # Seules les cles PRESENTES sont transmises : les absentes laissent jouer le
     # defaut de la structure, qui reste l'unique endroit ou il est ecrit.
-    if "port" in contenu:
-        arguments["port"] = _exiger_int("mqtt", "port", contenu["port"])
-    if "client_id" in contenu:
-        arguments["client_id"] = _exiger_str("mqtt", "client_id", contenu["client_id"])
-    if "keepalive" in contenu:
-        arguments["keepalive"] = _exiger_int("mqtt", "keepalive", contenu["keepalive"])
-    if "username" in contenu:
-        arguments["username"] = _exiger_str("mqtt", "username", contenu["username"])
-    if "tls" in contenu:
-        arguments["tls"] = _exiger_bool("mqtt", "tls", contenu["tls"])
-    arguments["password"] = _lire_secret()
+    if "port" in content:
+        arguments["port"] = _require_int("mqtt", "port", content["port"])
+    if "client_id" in content:
+        arguments["client_id"] = _require_str("mqtt", "client_id", content["client_id"])
+    if "keepalive" in content:
+        arguments["keepalive"] = _require_int("mqtt", "keepalive", content["keepalive"])
+    if "username" in content:
+        arguments["username"] = _require_str("mqtt", "username", content["username"])
+    if "tls" in content:
+        arguments["tls"] = _require_bool("mqtt", "tls", content["tls"])
+    arguments["password"] = _read_secret()
 
-    return _construire("mqtt", MqttConfig, arguments)
+    return _build("mqtt", MqttConfig, arguments)
 
 
-def _vclient(contenu: Mapping[str, Any]) -> VclientConfig:
-    _verifier_cles("vclient", contenu, _CLES_VCLIENT)
-    _exiger_presence("vclient", contenu, "executable")
+def _vclient(content: Mapping[str, Any]) -> VclientConfig:
+    _check_keys("vclient", content, _VCLIENT_KEYS)
+    _require_present("vclient", content, "executable")
 
     arguments: dict[str, Any] = {
-        "executable": _exiger_str("vclient", "executable", contenu["executable"])
+        "executable": _require_str("vclient", "executable", content["executable"])
     }
-    if "host" in contenu:
-        arguments["host"] = _exiger_str("vclient", "host", contenu["host"])
-    if "port" in contenu:
-        arguments["port"] = _exiger_int("vclient", "port", contenu["port"])
-    if "read_timeout_s" in contenu:
-        arguments["read_timeout_s"] = _exiger_nombre(
-            "vclient", "read_timeout_s", contenu["read_timeout_s"]
+    if "host" in content:
+        arguments["host"] = _require_str("vclient", "host", content["host"])
+    if "port" in content:
+        arguments["port"] = _require_int("vclient", "port", content["port"])
+    if "read_timeout_s" in content:
+        arguments["read_timeout_s"] = _require_number(
+            "vclient", "read_timeout_s", content["read_timeout_s"]
         )
 
-    return _construire("vclient", VclientConfig, arguments)
+    return _build("vclient", VclientConfig, arguments)
 
 
-def _read_surface(contenu: Mapping[str, Any]) -> ReadSurfaceConfig:
-    _verifier_cles("read_surface", contenu, _CLES_READ_SURFACE)
+def _read_surface(content: Mapping[str, Any]) -> ReadSurfaceConfig:
+    _check_keys("read_surface", content, _READ_SURFACE_KEYS)
 
     arguments: dict[str, Any] = {}
-    if "prefix" in contenu:
-        arguments["prefix"] = _exiger_str("read_surface", "prefix", contenu["prefix"])
-    if "snapshot_period_s" in contenu:
-        arguments["snapshot_period_s"] = _exiger_int(
-            "read_surface", "snapshot_period_s", contenu["snapshot_period_s"]
+    if "prefix" in content:
+        arguments["prefix"] = _require_str("read_surface", "prefix", content["prefix"])
+    if "snapshot_period_s" in content:
+        arguments["snapshot_period_s"] = _require_int(
+            "read_surface", "snapshot_period_s", content["snapshot_period_s"]
         )
-    if "heartbeat_period_s" in contenu:
+    if "heartbeat_period_s" in content:
         # ORDRE IMPERATIF : le type d'abord, la valeur ensuite. Comparer a zero
         # avant de verifier le type accepterait `false`, puisque `False == 0`,
         # et desactiverait le battement sans que l'utilisateur l'ait demande.
-        periode = _exiger_int(
-            "read_surface", "heartbeat_period_s", contenu["heartbeat_period_s"]
+        period = _require_int(
+            "read_surface", "heartbeat_period_s", content["heartbeat_period_s"]
         )
         arguments["heartbeat_period_s"] = (
-            None if periode == _HEARTBEAT_DESACTIVE else periode
+            None if period == _HEARTBEAT_DISABLED else period
         )
 
     try:
         return ReadSurfaceConfig(**arguments)
-    except ValueError as erreur:
-        raise ConfigurationError(f"[read_surface] : {erreur}") from None
+    except ValueError as error:
+        raise ConfigurationError(f"[read_surface] : {error}") from None
 
 
 # ---------------------------------------------------------------------------
@@ -346,28 +346,28 @@ def _read_surface(contenu: Mapping[str, Any]) -> ReadSurfaceConfig:
 # ---------------------------------------------------------------------------
 
 
-def _transaction_surface(contenu: Mapping[str, Any]) -> TransactionSurfaceConfig:
+def _transaction_surface(content: Mapping[str, Any]) -> TransactionSurfaceConfig:
     """Autorite d'activation (W4-E1 §7.2, §14). FERMEE par defaut.
 
     Trois absences valent fermeture, et aucune ne produit d'erreur : table
     absente, table vide, cle absente. Un fichier ecrit avant ce lot reste donc
     valide, et reste ferme.
 
-    Aucune coercition : `_exiger_bool` refuse `"true"`, `1` et `0` comme il
+    Aucune coercition : `_require_bool` refuse `"true"`, `1` et `0` comme il
     refuse le reste. Une autorite d'ecriture ne s'accorde pas par inadvertance
     de typage.
     """
-    _verifier_cles("transaction_surface", contenu, _CLES_TRANSACTION_SURFACE)
+    _check_keys("transaction_surface", content, _TRANSACTION_SURFACE_KEYS)
 
     arguments: dict[str, Any] = {}
-    if "enabled" in contenu:
-        arguments["enabled"] = _exiger_bool(
-            "transaction_surface", "enabled", contenu["enabled"]
+    if "enabled" in content:
+        arguments["enabled"] = _require_bool(
+            "transaction_surface", "enabled", content["enabled"]
         )
-    return _construire("transaction_surface", TransactionSurfaceConfig, arguments)
+    return _build("transaction_surface", TransactionSurfaceConfig, arguments)
 
 
-def load_config(chemin: str | os.PathLike[str]) -> RuntimeConfig:
+def load_config(path: str | os.PathLike[str]) -> RuntimeConfig:
     """Lit, valide et assemble la configuration. Ne lance jamais le runtime.
 
     Sequence, entierement anterieure a tout demarrage :
@@ -380,9 +380,9 @@ def load_config(chemin: str | os.PathLike[str]) -> RuntimeConfig:
     cle. Aucune autre exception n'est prevue ; celles des structures existantes
     sont enveloppees la ou la cle concernee est connue.
     """
-    chemin = Path(chemin)
-    document = _lire_toml(chemin)
-    _verifier_tables(document)
+    path = Path(path)
+    document = _read_toml(path)
+    _check_tables(document)
 
     config = RuntimeConfig(
         mqtt=_mqtt(_table(document, "mqtt")),
@@ -391,13 +391,13 @@ def load_config(chemin: str | os.PathLike[str]) -> RuntimeConfig:
         transaction_surface=_transaction_surface(
             _table(document, "transaction_surface")
         ),
-        evidence_dir=_lire_atelier_de_preuve(),
+        evidence_dir=_read_evidence_dir(),
     )
-    _verifier_surface(config)
+    _check_surface(config)
     return config
 
 
-def _verifier_surface(config: RuntimeConfig) -> None:
+def _check_surface(config: RuntimeConfig) -> None:
     """Borne dynamique de §7.4, AVANT toute construction de runtime.
 
     La regle n'est pas recopiee ici : elle est demandee a
@@ -408,7 +408,7 @@ def _verifier_surface(config: RuntimeConfig) -> None:
     """
     try:
         check_snapshot_period(config.specs, config.read_surface.snapshot_period_s)
-    except ValueError as erreur:
+    except ValueError as error:
         raise ConfigurationError(
-            f"{_ou('read_surface', 'snapshot_period_s')} : {erreur}"
+            f"{_where('read_surface', 'snapshot_period_s')} : {error}"
         ) from None

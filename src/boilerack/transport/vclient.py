@@ -43,7 +43,7 @@ class TransportStatus(Enum):
 
 @dataclass(frozen=True)
 class ReadResult:
-    """Resultat d'une lecture.
+    """Outcome d'une lecture.
 
     Invariant DURCI (C3) : le statut et la valeur ne peuvent jamais se
     contredire.
@@ -169,7 +169,7 @@ class EvidenceSink(Protocol):
 
 @dataclass(frozen=True)
 class WriteResult:
-    """Resultat d'une ecriture au niveau transport.
+    """Outcome d'une ecriture au niveau transport.
 
     « Ecriture reussie au niveau transport » signifie que le demon a accepte la
     commande, PAS que la chaudiere a confirme la valeur par relecture : cette
