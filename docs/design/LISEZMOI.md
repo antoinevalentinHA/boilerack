@@ -1,5 +1,8 @@
 # Corpus de conception — index
 
+> Index français historique. La documentation courante est en anglais : voir le
+> [README](../../README.md) du dépôt et l'[index anglais](README.md) de ce répertoire.
+
 Ce répertoire porte **42 documents**. Ils ne sont pas de même nature, et ils ne se
 lisent pas dans l'ordre alphabétique. Cet index dit ce qu'ils sont, par où entrer,
 et ce qui pourrait induire en erreur.

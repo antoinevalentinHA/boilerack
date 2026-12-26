@@ -1,216 +1,118 @@
-# boilerack
+# Boilerack
 
-Pont MQTT transactionnel au-dessus d'un `vcontrold` existant, pour chaudières
-Viessmann équipées d'une liaison Optolink.
+[![CI](https://github.com/antoinevalentinHA/boilerack/actions/workflows/ci.yml/badge.svg)](https://github.com/antoinevalentinHA/boilerack/actions/workflows/ci.yml)
 
-> **État : déployé en production.** Boilerack est l'**écrivain souverain actif**
-> vers la chaudière de référence depuis le 2026-09-04 (`LOT 2B`), régime
-> confirmé au redémarrage machine par `LOT 2B-R` le 2026-09-05. Il a été éprouvé
-> contre un broker MQTT, un `vcontrold` et une chaudière réels — pas seulement
-> caractérisé sur pièces. L'ancien pont `boiler-bridge` reste installé comme
-> **prédécesseur historique**, désactivé (`disabled`, `inactive`) dans le
-> déploiement de référence, et sert de voie de rollback. Aucune prerelease
-> n'a été diffusée, et aucun tag Git n'existe encore — voir
-> [Maturité et version](#maturité-et-version).
+**Confirmed boiler commands over MQTT, for people who already run
+[vcontrold](https://github.com/openv/vcontrold) on a Viessmann boiler.**
 
-Les contrats de construction et les lots de conception sont indexés dans
-[docs/design/README.md](docs/design/README.md). La documentation d'exploitation
-— installation, vérification, diagnostic, mise à jour, rollback, migration
-depuis `boiler-bridge` — vit dans [docs/operations.md](docs/operations.md).
+English · [Deutsch](docs/de/README.md)
 
-## Ce que fait ce projet
+Most bridges send a value to the boiler and hope. Boilerack answers one question for
+every command: *did the boiler controller take it?* Each command carries an identifier and
+an expiry date, and ends with a verdict:
 
-Des commandes identifiées, expirables et confirmées par relecture réelle de la
-chaudière, avec protection contre les doublons pendant la durée de vie du
-processus — jamais de succès supposé.
+```text
+→ boiler/command              {"request_id":"6f0c…","role":"dhw_setpoint","value":50, …}
+← boiler/ack/dhw_setpoint     {"request_id":"6f0c…","status":"accepted"}
+← boiler/ack/dhw_setpoint     {"request_id":"6f0c…","status":"applied"}
+```
 
-## Ce que ce projet ne fait pas
+`applied` means that the new value was **read back** from the controller. Anything else is
+`rejected`, with a reason, or `timeout`, when the write could not be confirmed.
 
-- il n'installe ni ne configure `vcontrold` ;
-- il ne prend en charge ni le câble, ni l'adaptateur, ni la liaison Optolink ;
-- il ne porte aucune sémantique métier : pas de confort/éco, pas de programme,
-  pas d'arbitrage ;
-- il ne redémarre ni service ni machine ;
-- il ne prétend pas être compatible avec l'ensemble des chaudières Viessmann.
+It also publishes ten readings with their freshness, so that a consumer can tell a current
+value from an old one.
+
+## Is it for you?
+
+**Yes, if** you have a working `vcontrold`, and automations that must know whether a
+command was carried out: Home Assistant, Node-RED, AppDaemon, your own scripts.
+
+**Probably not, if:**
+
+- you want a full set of Home Assistant entities, schedules or climate cards;
+- you use the ViCare app with a Vitoconnect, or want no local hardware;
+- your boiler belongs to the E3 generation, or has no Optolink interface.
+
+Other projects do that better: see [Alternatives](docs/alternatives.md). It also explains
+what Boilerack shares with them, and the one thing we did not find elsewhere.
+
+## What has been proven, and on what
+
+Boilerack has been the only writer of **one** real boiler since 4 September 2026:
+Vitodens 200-W B2HB, controller VScotHO1 (`20CB`), protocol P300, heating circuit M1 and
+domestic hot water. **No compatibility is claimed beyond that installation.**
+
+It speaks to `vcontrold`, not to the boiler, so other models may work if their `vito.xml`
+defines the [required commands](docs/evidence.md#requirements-on-vcontrold). Nobody has
+reported on one yet. [Evidence](docs/evidence.md) separates what was observed on the real
+boiler from what was only simulated or read in documents.
+
+## Try it without a boiler
+
+You need Python 3.11 or later and an MQTT broker. A simulator stands in for `vclient`:
+
+```sh
+git clone https://github.com/antoinevalentinHA/boilerack
+cd boilerack
+python3 -m venv .venv && .venv/bin/pip install .
+
+cat > demo.toml <<'EOF'
+[mqtt]
+host = "localhost"
+[vclient]
+executable = "examples/simulator/vclient"
+EOF
+
+.venv/bin/boilerack --config demo.toml
+```
+
+In another terminal: `mosquitto_sub -h localhost -t 'boiler/#' -v`.
+
+## Install
+
+There is no published release yet: install from the repository. `pip install .` gives the
+`boilerack` command; `install.py` sets up a systemd service with its own user.
+
+**[Installation and operation](docs/operations.md)** covers both, with verification,
+troubleshooting, updating and removal.
+
+## Documentation
+
+| | |
+|---|---|
+| [Installation and operation](docs/operations.md) | install, start, verify, troubleshoot, update |
+| [Configuration](docs/configuration.md) | every key, its default and its limits |
+| [Home Assistant](docs/home-assistant.md) | optional discovery, supervision, confirmed commands |
+| [MQTT interface](docs/mqtt.md) | topics, payloads, verdicts, how to write a client |
+| [Evidence and compatibility](docs/evidence.md) | what was proven, where, and what was not |
+| [Alternatives](docs/alternatives.md) | neighbouring projects, and when to choose them |
+| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) | |
+| [Design archive](docs/design/README.md) | the original contracts and field records, in French |
+
+## Safety
+
+- **Writing is off by default.** A fresh installation only reads. Opening the command path
+  is one explicit line of configuration.
+- Four values can be written, within fixed limits. Out-of-range values are refused, never
+  adjusted.
+- A command is written at most once. Boilerack never retries by itself.
+- Boilerack does not replace any safety function of the boiler, and must never be the only
+  thing that protects a house from frost.
 
 ## Architecture
 
-```
-vcontrold (démon, Optolink) <--TCP/vclient--> Boilerack <--MQTT--> broker <--MQTT--> consommateurs
-```
-
-Boilerack lance `vclient` en sous-processus pour lire ou écrire une valeur via
-`vcontrold`, et publie ce qu'il observe sur un broker MQTT. Il ne remplace ni
-n'installe `vcontrold`, ne parle jamais directement à l'Optolink, et ne porte
-aucune logique de confort ou de programme — ces arbitrages restent en dehors du
-dépôt, côté consommateur MQTT. **Home Assistant n'est pas un composant de ce
-dépôt** : Boilerack expose des topics MQTT ordinaires, sans intégration HA/HACS
-ni MQTT Discovery ; brancher Home Assistant, s'il y en a un, est un choix de
-l'exploitant fait entièrement côté broker.
-
-Le déploiement de référence fait tourner Boilerack sous `systemd`, comme
-écrivain unique face à l'ancien `boiler-bridge` — voir
-[Migration depuis `boiler-bridge`](#migration-depuis-boiler-bridge) et
-[docs/design/c12-service-contract.md](docs/design/c12-service-contract.md).
-
-## Prérequis
-
-- un `vcontrold` fonctionnel et joignable en TCP, avec sa propre définition de
-  datapoints ;
-- une liaison Optolink opérationnelle ;
-- un broker MQTT accessible en réseau local ;
-- Python ≥ 3.11.
-
-## Installation et lancement
-
-Ce qui suit décrit l'interface en ligne de commande, portable vers n'importe
-quelle installation. Pour l'installation en service `systemd`, telle
-qu'exercée sur le déploiement de référence — utilisateur dédié, unité,
-secret séparé — voir [docs/operations.md](docs/operations.md) et
-[docs/design/c12-service-contract.md](docs/design/c12-service-contract.md).
-
-```sh
-pip install .
+```text
+boiler ⇄ Optolink ⇄ vcontrold ⇄ vclient ⇄ Boilerack ⇄ MQTT broker ⇄ your automations
+         └──────── you provide ────────┘
 ```
 
-Copiez `docs/boilerack.example.toml`, puis adaptez les deux valeurs
-obligatoires — l'hôte du broker et le chemin de `vclient` :
+Boilerack runs `vclient` as a subprocess. It does not install, configure or replace
+`vcontrold`, and it contains no comfort logic: no schedule, no arbitration.
 
-```toml
-[mqtt]
-host = "broker.exemple.invalid"
+## Licence and trademarks
 
-[vclient]
-executable = "vclient"
-```
-
-Le mot de passe MQTT, s'il y en a un, ne se met **jamais** dans ce fichier : il
-est fourni exclusivement par la variable d'environnement
-`BOILERACK_MQTT_PASSWORD`. Le fichier de configuration reste ainsi versionnable.
-
-```sh
-export BOILERACK_MQTT_PASSWORD='...'   # facultatif
-boilerack --config /chemin/boilerack.toml
-```
-
-`python -m boilerack --config /chemin/boilerack.toml` est strictement
-équivalent, et reste utilisable quand la commande installée n'est pas dans le
-`PATH`.
-
-`--log-level` accepte `DEBUG`, `INFO` (défaut), `WARNING`, `ERROR` ou
-`CRITICAL`, pour la session en cours seulement.
-
-Codes de sortie :
-
-| Code | Signification |
-|---|---|
-| `0` | arrêt normal, ou arrêt demandé par `SIGTERM` |
-| `130` | arrêt demandé par `SIGINT` (Ctrl-C) |
-| `2` | erreur d'usage de la commande, ou configuration invalide |
-| `1` | panne, avec sa trace d'appels |
-
-Le détail de chaque clé, des validations et des garanties figure dans
-[docs/design/c10-user-interface.md](docs/design/c10-user-interface.md).
-
-## Compatibilité
-
-Vérifié sur **une seule installation** : régulation `VScotHO1` (`20CB`),
-protocole `P300`, circuit `M1` et eau chaude sanitaire, sur une Vitodens 200-W
-B2HB. Aucune compatibilité n'est revendiquée au-delà.
-
-C'est cette même installation que le déploiement de référence exploite en
-production depuis le 2026-09-04 : la caractérisation par les contrats et
-l'usage réel portent donc sur la même chaudière, la même liaison Optolink et le
-même `vcontrold`.
-
-## Migration depuis `boiler-bridge`
-
-Boilerack et `boiler-bridge` ne peuvent jamais tourner en même temps sur une
-même installation : les deux unités `systemd` se déclarent mutuellement
-`Conflicts=`, et démarrer l'une arrête l'autre. Sur le déploiement de
-référence, cette exclusion est portée par un drop-in `systemd` posé sur la
-machine (`/etc/systemd/system/boilerack.service.d/10-exclusion.conf`), pas par
-le gabarit versionné de ce dépôt — voir
-[docs/design/c12-service-contract.md §9.2](docs/design/c12-service-contract.md)
-et [docs/operations.md](docs/operations.md#migration-depuis-boiler-bridge)
-pour la procédure et son détail.
-
-En régime nominal après bascule : `boilerack.service` est `enabled`/`active`,
-`boiler_bridge.service` est `disabled`/`inactive` et reste installé comme
-filet de secours.
-
-## Vérification du bon fonctionnement
-
-```sh
-systemctl status boilerack.service        # active (running)
-journalctl -u boilerack.service -f        # journal en direct, sur stderr
-mosquitto_sub -t 'boiler/#' -v            # télémétrie et état publiés
-```
-
-Une installation saine publie `boiler/bridge/online` retenu à `true`, et les
-dix mesures de `boiler/telemetry/...` se rafraîchissent au rythme configuré.
-Détail dans [docs/operations.md](docs/operations.md#vérification).
-
-## Diagnostic minimal
-
-- `systemctl status boilerack.service` — état du service, code de sortie de la
-  dernière exécution (voir la table des codes ci-dessus) ;
-- `journalctl -u boilerack.service -n 200` — dernières lignes, avec trace en
-  cas de panne (code `1`) ;
-- `boiler/bridge/online` retenu à `false`, ou absent — le pont ne publie plus :
-  vérifier le broker et `vcontrold` en premier.
-
-Diagnostic détaillé, y compris les causes usuelles par code de sortie, dans
-[docs/operations.md](docs/operations.md#diagnostic).
-
-## Rollback
-
-Le rollback vers `boiler-bridge` ne redémarre jamais la machine :
-
-```sh
-systemctl stop boilerack.service      # jusqu'à 90 s, puis SIGKILL si besoin
-systemctl start boiler_bridge.service # l'exclusion mutuelle l'autorise dès lors
-```
-
-Procédure complète, temps mesurés et vérifications à faire dans
-[docs/operations.md](docs/operations.md#rollback).
-
-## Topics MQTT utiles
-
-Préfixe par défaut `boiler/`, configurable (`[read_surface].prefix`).
-
-| Topic | Contenu |
-|---|---|
-| `boiler/telemetry/...` | dix mesures de télémétrie (températures, consignes, courbe de chauffe, brûleur) |
-| `boiler/bridge/online` | présence du pont, retenu |
-| `boiler/bridge/telemetry_status` | état de fraîcheur de l'instantané |
-| `boiler/bridge/heartbeat` | battement de compatibilité historique |
-
-La **voie de commande** (`boilerack/command`, acquittements sur
-`boilerack/ack/...`) existe dans le code mais est **fermée par défaut**
-(`transaction_surface.enabled = false`) ; le déploiement de référence l'a
-ouverte explicitement, en tant qu'écrivain souverain — voir
-[docs/operations.md](docs/operations.md#topics-mqtt) pour le détail complet et
-la source de vérité dans le code.
-
-## Maturité et version
-
-`__version__` vaut encore `0.0.0` et aucun tag Git n'a été publié : la
-convention de version et le premier tag relèvent d'une décision de
-gouvernance séparée, non de ce lot documentaire. Voir
-[docs/design/readiness-boilerack.md](docs/design/readiness-boilerack.md) pour
-l'état du dépôt.
-
-## Licence
-
-MIT — voir `LICENSE`.
-
-## Non-affiliation
-
-Projet indépendant. Viessmann, Vitodens et Optolink sont des marques de leurs
-titulaires respectifs. Ce projet n'est ni affilié à Viessmann, ni approuvé, ni
-soutenu par cette société. Ces marques ne sont citées qu'à des fins
-d'identification technique.
-
-Ce projet invoque `vcontrold` sans le redistribuer, sans en dériver et sans lui
-être affilié.
+MIT, see [LICENSE](LICENSE). Independent project, neither affiliated with nor endorsed by
+Viessmann. Viessmann, Vitodens, Vitoconnect, ViCare and Optolink are trademarks of their
+respective owners, named here for identification only. Boilerack calls `vclient` without
+redistributing it or deriving from it.
