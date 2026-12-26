@@ -102,6 +102,7 @@ class TransactionSurface:
         self._mqtt.set_message_handler(self._deposit)
         self._mqtt.subscribe(self._command_topic, qos=COMMAND_QOS)
         self._installed = True
+        logger.info("command path OPEN: listening on %s", self._command_topic)
 
     # -- Paho callback context: deposit and nothing else ---------------------
 

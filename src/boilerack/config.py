@@ -187,6 +187,8 @@ def _read_toml(path: Path) -> Mapping[str, Any]:
         raise ConfigurationError(f"not a file: {path}") from None
     except PermissionError:
         raise ConfigurationError(f"file is not readable: {path}") from None
+    except UnicodeDecodeError:
+        raise ConfigurationError(f"{path} is not encoded in UTF-8") from None
     except tomllib.TOMLDecodeError as error:
         raise ConfigurationError(f"invalid TOML in {path}: {error}") from None
     except OSError as error:

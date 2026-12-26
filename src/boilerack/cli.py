@@ -128,6 +128,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"{_PROG}: invalid configuration: {error}", file=sys.stderr)
         return CODE_CONFIGURATION
 
+    logging.getLogger(__name__).info(
+        "starting topic_prefix=%r vclient=%r",
+        config.read_surface.prefix,
+        config.vclient.executable,
+    )
+
     # From here on nothing is translated: any exception is a failure of the program
     # or its environment, and keeps its traceback and native exit code.
     return run_lifecycle(config)

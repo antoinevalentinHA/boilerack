@@ -362,7 +362,9 @@ def _check_usable_root(root: Root) -> None:
     if not root.resolved.is_dir():
         raise PreconditionRefused(f"PC5: root not found: {root.resolved}")
     if not _is_writable(root.resolved):
-        raise PreconditionRefused(f"PC5: root is not writable: {root.resolved}")
+        raise PreconditionRefused(
+            f"PC5: root is not writable: {root.resolved} (run as root?)"
+        )
 
 
 def _is_real_admin() -> bool:
@@ -464,8 +466,9 @@ def build_venv_real(venv: Path, checkout: Path) -> None:
     python = venv / bin_dir / ("python.exe" if os.name == "nt" else "python")
     subprocess.run(
         [str(python), "-m", "pip", "install", "--quiet", str(checkout)],
+        # Output is left visible: when pip fails (no network, no space left), its message is
+        # the only explanation the person at the terminal will get.
         check=True,
-        capture_output=True,
         timeout=900,
     )
 

@@ -35,6 +35,7 @@ This module contacts no real system by itself: it delegates to the injected
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from typing import Any, Final
@@ -44,6 +45,11 @@ from boilerack.adapters.process_runner import ProcessResult, ProcessRunner
 from boilerack.transport.vclient import ReadResult, TransportStatus
 
 __all__ = ["VClientCliReader", "InvalidCommandName"]
+
+logger = logging.getLogger(__name__)
+
+#: Bound on the diagnostic text copied to the log.
+_LOGGED_DETAIL_MAX: Final = 200
 
 
 #: The only structured error signal actually observed in C5. Any other non-empty
@@ -71,6 +77,7 @@ class VClientCliReader:
     def __init__(self, config: VclientConfig, runner: ProcessRunner) -> None:
         self._config = config
         self._runner = runner
+        self._last_status: dict[str, TransportStatus] = {}
 
     # -- Argument construction ---------------------------------------------
 
@@ -131,7 +138,29 @@ class VClientCliReader:
         """
         args = self.build_args(command)
         result = self._runner.run(args, timeout=self._config.read_timeout_s)
-        return self._classify(command, result)
+        outcome = self._classify(command, result)
+        self._log_change(command, outcome)
+        return outcome
+
+    def _log_change(self, command: str, outcome: ReadResult) -> None:
+        """Log an outcome that differs from the previous one for this command.
+
+        One line per change, not per read: a lasting outage must not fill the journal. This is
+        a trace for diagnosis; nothing is decided from it.
+        """
+        previous = self._last_status.get(command, TransportStatus.OK)
+        self._last_status[command] = outcome.status
+        if outcome.status is previous:
+            return
+        if outcome.ok:
+            logger.info("read recovered command=%s", command)
+        else:
+            logger.warning(
+                "read failed command=%s status=%s detail=%r",
+                command,
+                outcome.status.value,
+                outcome.detail[:_LOGGED_DETAIL_MAX],
+            )
 
     # -- Classification -----------------------------------------------------
 

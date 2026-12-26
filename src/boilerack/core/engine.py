@@ -399,6 +399,15 @@ class TransactionalCore:
         failure nor a transport exception may lose it or propagate to the
         requester.
         """
+        # One line per verdict, for the operator. Values coming from the message go through
+        # %r, so that they cannot forge a log line, and are truncated.
+        logger.info(
+            "verdict request_id=%.80r role=%.80r status=%s reason=%s",
+            ack.request_id,
+            role,
+            ack.status.value,
+            ack.reason.value if ack.reason is not None else "none",
+        )
         try:
             self._publish_ack(ack, role)
         except Exception as exc:
