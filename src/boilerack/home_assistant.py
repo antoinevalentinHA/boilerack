@@ -25,6 +25,7 @@ Pure module: no clock, no network, no process, no state.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -99,7 +100,9 @@ def build_discovery_messages(
 
     `prefix` is the read-surface prefix. It is unique per installation on a
     broker, so entity identifiers derive from it: they survive a change of
-    `client_id` and never collide with those of a second boiler.
+    `client_id` and stay distinct from those of a second boiler. Identifiers accept
+    few characters: when some had to be replaced, a digest of the prefix is appended,
+    so that `boiler/1` and `boiler_1` remain two devices.
 
     `expire_after` equals the freshness limit of each measurement. Home Assistant
     therefore marks a value unavailable when readings stop succeeding, even
@@ -109,7 +112,10 @@ def build_discovery_messages(
         return ()
 
     prefix = normalize_prefix(prefix)
-    node_id = "boilerack_" + _NOT_ID_SAFE.sub("_", prefix)
+    safe = _NOT_ID_SAFE.sub("_", prefix)
+    if safe != prefix:
+        safe += "_" + hashlib.sha256(prefix.encode()).hexdigest()[:8]
+    node_id = "boilerack_" + safe
     online_topic = build_topic(prefix, "bridge/online")
     availability: dict[str, Any] = {
         "availability_topic": online_topic,

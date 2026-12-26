@@ -160,3 +160,12 @@ def test_discovery_does_not_open_the_command_path(tmp_path: Path) -> None:
     path = tmp_path / "c.toml"
     path.write_text(MINIMAL + "[home_assistant]\ndiscovery = true\n", encoding="utf-8")
     assert load_config(path).transaction_surface.enabled is False
+
+
+def test_prefixes_that_look_alike_remain_two_devices() -> None:
+    enabled = HomeAssistantConfig(discovery=True)
+    topics = [
+        {t for t, _ in build_discovery_messages(enabled, prefix, V1_MEASUREMENTS)}
+        for prefix in ("boiler/1", "boiler_1", "chaudière", "chaudi_re")
+    ]
+    assert len(set.union(*topics)) == sum(len(t) for t in topics)
