@@ -22,6 +22,8 @@ French index with a glossary and the full inventory: [`LISEZMOI.md`](LISEZMOI.md
 | commands, concurrency, waiting time | [`w1`](w1-mqtt-transaction-surface.md), [`w2`](w2-transaction-concurrency-lifecycle.md) |
 | records of writes on the real boiler | [`w4c`](w4c-write-capture-protocol.md), [`w4s`](w4s-constat.md), [`w4t`](w4t-constat.md), [`w4t1`](w4t1-constat.md), [`w4t2`](w4t2-constat.md) |
 | the switch to production, and the reboot | [`lot2b`](lot2b-regime-permanent.md), [`lot2b-r`](lot2b-r-constat.md) |
+| qualifying 0.1.0 on the reference boiler (not run yet) | [`qualification-0.1.0`](qualification-0.1.0.md) |
+| how long a command takes, and what to do about it | [`latence-commandes`](latence-commandes.md) |
 | where the original code came from | [`provenance.md`](provenance.md) |
 
 ## Reading them
