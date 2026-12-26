@@ -61,3 +61,26 @@ def test_an_oversized_value_keeps_its_correlation() -> None:
     published = h.mqtt.publications[-1].publication
     assert json.loads(published.payload)["request_id"] == rid(1)
     assert published.topic.endswith("/mode")
+
+
+@pytest.mark.parametrize(
+    "role",
+    ["a\0b", "a\n", "\x81", "\uffff", "x+", "#", "a/" * 220, "é" * 65],
+)
+def test_a_role_that_cannot_be_a_topic_is_answered_on_the_neutral_one(role: str) -> None:
+    """A broker drops the client that publishes on such a topic.
+
+    Reproduced against Mosquitto 2.0.18: the QoS 1 verdict was sent again at each
+    reconnection, and the bridge stayed offline for good.
+    """
+    h = Harness()
+    ack = h.core.submit(message(payload(rid(1), role, 1)))
+    assert ack is not None and ack.reason is Reason.UNSUPPORTED_ROLE
+    assert [p.publication.topic.rsplit("/", 1)[-1] for p in h.mqtt.publications] == ["_unknown"]
+
+
+@pytest.mark.parametrize("role", ["nope", "a/b", "$x", "with space", "é" * 64])
+def test_an_ordinary_unknown_role_keeps_its_own_topic(role: str) -> None:
+    h = Harness()
+    h.core.submit(message(payload(rid(1), role, 1)))
+    assert [p.publication.topic.endswith("/" + role) for p in h.mqtt.publications] == [True]

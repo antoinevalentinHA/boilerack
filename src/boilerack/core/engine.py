@@ -90,6 +90,10 @@ DEFAULT_CONFIRM_INTERVAL_SECONDS = 0.5
 DEFAULT_ACK_TOPIC_PREFIX = "boilerack/ack"
 _UNKNOWN_ROLE_TOPIC = "_unknown"
 
+# Longest unvalidated `role` used as a topic segment. Brokers limit both the length
+# and the number of levels (200 for Mosquitto).
+_ROLE_TOPIC_MAX = 64
+
 _ACK_QOS = 1
 _ACK_RETAIN = False
 
@@ -430,8 +434,14 @@ class TransactionalCore:
     def _topic_role(self, payload: bytes) -> str:
         """Derive the topic role from the payload, for a rejection ACK.
 
-        Uses the `role` field if it is a non-empty string, otherwise a neutral
+        Uses the `role` field if it can be a topic segment, otherwise a neutral
         bucket: a form rejection may not expose any valid role.
+
+        The field is not validated at this point. A broker closes the connection of
+        a client publishing a topic with a control character or too many levels; the
+        QoS 1 message would then be sent again at each reconnection, keeping the
+        bridge offline for good. A wildcard is refused by Paho, which would leave the
+        requester without a verdict.
         """
         from boilerack.core.command import decode_payload, CommandFormError
 
@@ -440,7 +450,15 @@ class TransactionalCore:
         except CommandFormError:
             return _UNKNOWN_ROLE_TOPIC
         role = obj.get("role")
-        return role if isinstance(role, str) and role != "" else _UNKNOWN_ROLE_TOPIC
+        if (
+            not isinstance(role, str)
+            or not 0 < len(role) <= _ROLE_TOPIC_MAX
+            or not role.isprintable()
+            or "+" in role
+            or "#" in role
+        ):
+            return _UNKNOWN_ROLE_TOPIC
+        return role
 
     # -- inspection ----------------------------------------------------------
 
