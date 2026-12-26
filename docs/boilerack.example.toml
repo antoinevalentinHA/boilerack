@@ -13,7 +13,7 @@
 # Any unknown key is refused: a typo causes a named error, never a silently
 # ignored setting.
 #
-# Full reference: docs/design/c10-user-interface.md
+# Full reference: docs/configuration.md
 
 [mqtt]
 # REQUIRED: name or address of the MQTT broker.
@@ -43,8 +43,15 @@ executable = "vclient"
 # installation that composes no writer.
 #
 # Opening this authority does not make Boilerack the writer of the installation:
-# it only allows the command path to be composed. Reference:
-# docs/design/w4e-composition-activation.md
+# it only allows the command path to be composed. Read docs/mqtt.md first; a
+# shorter heartbeat_period_s also makes commands start sooner.
 
 # [transaction_surface]
 # enabled = false             # allows the command path to be composed
+
+# Home Assistant MQTT Discovery. Off by default. Announces the readings, never a
+# writable entity. Reference: docs/home-assistant.md
+
+# [home_assistant]
+# discovery = false
+# discovery_prefix = "homeassistant"

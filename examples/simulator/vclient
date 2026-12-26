@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Stand-in for `vclient`: try Boilerack and Home Assistant without a boiler.
+
+Point `[vclient] executable` at this file. Values live in a JSON file, created on first
+use: `vclient-state.json` next to this script, or $BOILERACK_SIM_STATE. Edit it to
+simulate a fault:
+
+    "down": true     every call fails, as when vcontrold is unreachable
+    "ignore": true   writes are acknowledged but have no effect (Boilerack: `timeout`)
+
+It reproduces the JSON envelope of `vclient -J` observed on one installation. It says
+nothing about the behaviour of a boiler, of Optolink or of vcontrold.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+STATE = Path(
+    os.environ.get("BOILERACK_SIM_STATE", Path(__file__).with_name("vclient-state.json"))
+)
+INITIAL = {
+    "down": False,
+    "ignore": False,
+    "values": {
+        "getTempA": 7.4,
+        "getTempKist": 41.5,
+        "getTempWWist": 49.2,
+        "getTempWWsoll": 50,
+        "getTempRaumNorSollM1": 20,
+        "getTempRaumRedSollM1": 17,
+        "getNeigungM1": 1.4,
+        "getNiveauM1": 3,
+        "getBrennerStatus": 32.5,
+    },
+}
+
+
+def main(argv: list[str]) -> int:
+    command, *argument = argv[argv.index("-c") + 1].split()
+    if not STATE.exists():
+        STATE.write_text(json.dumps(INITIAL, indent=2) + "\n", encoding="utf-8")
+    state = json.loads(STATE.read_text(encoding="utf-8"))
+    values = state["values"]
+    if state["down"]:
+        print("simulated: vcontrold unreachable", file=sys.stderr)
+        return 1
+
+    if argument:
+        target = "get" + command.removeprefix("set")
+        if not command.startswith("set") or target not in values:
+            print(f"simulated: unknown command {command}", file=sys.stderr)
+            return 1
+        if not state["ignore"]:
+            values[target] = float(argument[0])
+            temporary = STATE.with_suffix(".tmp")
+            temporary.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(STATE)
+        reply = {"command": f"{command} {argument[0]}", "value": 0.0, "raw": "OK", "error": ""}
+    elif command in values:
+        reply = {"command": command, "value": float(values[command]), "raw": "", "error": ""}
+    else:
+        print(f"simulated: unknown command {command}", file=sys.stderr)
+        return 1
+    print(json.dumps([reply]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

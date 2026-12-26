@@ -13,17 +13,14 @@ The four roles: replacement parity
     of replacement parity. It had a rationale, part of which still stands: see
     the reservation below.
 
-Reservation: characterisation, and what is not proven
-    Only one of the four writes was characterised in the sense of W4-C: that of
-    `setNiveauM1`, by the field campaign of 22 August 2026, later confirmed by
-    G.2 and W4-S. W4-C §15 states it plainly: "it proves nothing beyond
-    `setNiveauM1`".
+What was observed on a real boiler, and what was not
+    Each of the four writes was applied, read back and restored at least once, on a
+    single installation: `setNiveauM1` by the W4-C campaign of 22 August 2026, G.2 and
+    W4-S; `setTempRaumNorSollM1` by `w4t-constat.md` §4; `setNeigungM1` (values `1.9`
+    and `1.8`) by `w4t1-constat.md`; `setTempWWsoll` by `w4t2-constat.md`.
 
-    The other three were written daily by the legacy bridge, so their behaviour
-    has been exercised, but W4-C did not observe their transport response under
-    protocol. The first real write emitted by Boilerack on each of them falls,
-    in the sense of W4-F, under the same authorisation regime as the earlier
-    ones.
+    This says nothing of the other values of each range, of refusals by the boiler, nor
+    of any other installation: the bounds are those of the legacy bridge.
 
     Declaring a role does not write it: the transactional surface stays closed
     until `[transaction_surface].enabled` is persisted as `true`.
@@ -88,20 +85,20 @@ _SHIFT_BOUNDS_SOURCE: Final = (
 _DHW_BOUNDS_SOURCE: Final = (
     "legacy bridge boiler_mqtt.py v0.5, DHW_SETPOINT_MIN/MAX = [10, 60], "
     "integer normalisation; role and read command: "
-    "c7-mqtt-read-contract.md §4.2; write NOT characterised in the sense of W4-C"
+    "c7-mqtt-read-contract.md §4.2; write observed by w4t2-constat.md"
 )
 
 _HEATING_BOUNDS_SOURCE: Final = (
     "legacy bridge boiler_mqtt.py v0.5, HEATING_TEMPERATURE_MIN/MAX = "
     "[5, 30], integer normalisation; role and read command: "
-    "c7-mqtt-read-contract.md §4.2; write NOT characterised in the sense of W4-C"
+    "c7-mqtt-read-contract.md §4.2; write observed by w4t-constat.md §4"
 )
 
 _SLOPE_BOUNDS_SOURCE: Final = (
     "legacy bridge boiler_mqtt.py v0.5, CURVE_SLOPE_MIN/MAX = [0.2, 3.5], "
     "CURVE_SLOPE_STEP = 0.1, representation tolerance 1e-9; role and "
-    "read command: c7-mqtt-read-contract.md §4.2; write NOT "
-    "characterised in the sense of W4-C"
+    "read command: c7-mqtt-read-contract.md §4.2; write observed by "
+    "w4t1-constat.md"
 )
 
 

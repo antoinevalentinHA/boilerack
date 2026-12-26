@@ -245,9 +245,9 @@ class VClientCliReader:
         if not isinstance(thing, dict):
             return None, f"JSON element is not an object ({type(thing).__name__})"
 
-        missing_files = [c for c in ("command", "value", "raw", "error") if c not in thing]
-        if missing_files:
-            return None, f"missing fields: {', '.join(missing_files)}"
+        missing_fields = [c for c in ("command", "value", "raw", "error") if c not in thing]
+        if missing_fields:
+            return None, f"missing fields: {', '.join(missing_fields)}"
 
         if not isinstance(thing["command"], str):
             return None, "command field is not a string"
