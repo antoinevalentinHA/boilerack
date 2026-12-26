@@ -1,22 +1,22 @@
-"""Construction des topics de la surface MQTT de lecture.
+"""Topic construction for the MQTT read surface.
 
-Implemente §3.2 (construction), §3.3 (normalisation du prefixe) et §11
-(surface exacte de la v1) du contrat `c7-mqtt-read-contract.md`.
+Implements §3.2 (construction), §3.3 (prefix normalisation) and §11 (exact v1
+surface) of the `c7-mqtt-read-contract.md` contract.
 
-Deux notions sont **distinctes** et ne doivent jamais etre confondues :
+Two notions are **distinct** and must never be confused:
 
-- un suffixe **syntaxiquement valide** : toute chaine que `build_topic` accepte
-  d'assembler derriere un prefixe ;
-- un suffixe **de la surface v1** : l'un des ONZE de `V1_SUFFIXES`, seule
-  enumeration faisant autorite. §11 est formel : « Tout autre topic **MUST NOT**
-  etre publie par la surface de lecture. »
+- a **syntactically valid** suffix: any string that `build_topic` accepts to join
+  after a prefix;
+- a suffix **of the v1 surface**: one of the thirteen in `V1_SUFFIXES`, the only
+  authoritative enumeration. §11 is explicit: "Any other topic **MUST NOT** be
+  published by the read surface."
 
-`build_topic` n'est volontairement PAS restreint aux onze : le respect de la
-surface est une propriete du futur publieur et de ses tests de conformite, pas
-une propriete d'un assembleur de chaines. Ce module n'expose aucun mecanisme
-d'enregistrement, d'extension ou de greffon : la surface v1 est close.
+`build_topic` is deliberately not restricted to those thirteen: respecting the
+surface is a property of the publisher and its conformance tests, not of a string
+assembler. This module exposes no registration, extension or plugin mechanism: the
+v1 surface is closed.
 
-Module PUR : aucune horloge, aucun reseau, aucun processus, aucun etat.
+Pure module: no clock, no network, no process, no state.
 """
 
 from __future__ import annotations
@@ -34,31 +34,31 @@ __all__ = [
 ]
 
 
-#: Jokers MQTT. §3.3 les refuse dans un prefixe ; un topic de PUBLICATION ne
-#: peut de toute facon pas en porter, ce qui vaut donc aussi pour un suffixe.
+#: MQTT wildcards. §3.3 rejects them in a prefix; a publication topic cannot contain
+#: any in the first place, so this applies to a suffix too.
 _WILDCARDS: Final = ("+", "#")
 
-#: Caracteres de controle Unicode, categorie `Cc` : U+0000 (dont `NUL`) a
-#: U+001F et U+007F a U+009F. C'est la definition de « caractere de controle »
-#: visee par §3.3, pas une interdiction supplementaire.
+#: Unicode control characters, category `Cc`: U+0000 (including `NUL`) to U+001F and
+#: U+007F to U+009F. This is the definition of "control character" meant by §3.3, not
+#: an additional prohibition.
 _CONTROL_CHARS: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class InvalidMqttTopic(ValueError):
-    """Prefixe ou suffixe refuse.
+    """Rejected prefix or suffix.
 
-    Exception UNIQUE du module. Aucune sous-classe n'est definie : distinguer
-    « prefixe invalide » de « suffixe invalide » n'aurait aujourd'hui aucun
-    consommateur, le message portant deja l'information.
+    The module's only exception. No subclass is defined: distinguishing "invalid
+    prefix" from "invalid suffix" would have no consumer today, and the message already
+    carries the information.
 
-    Les messages sont deterministes pour faciliter les tests, mais ne sont pas
-    une API publique contractuelle : ils peuvent changer sans preavis.
+    Messages are deterministic to ease testing, but are not a contractual public API:
+    they may change without notice.
     """
 
 
-# -- Surface v1 -------------------------------------------------------------
+# -- v1 surface -------------------------------------------------------------
 
-#: Les DIX mesures retenues en v1, dans l'ordre de la table normative §4.2.
+#: The ten measurements retained in v1, in the order of the normative table §4.2.
 TELEMETRY_SUFFIXES: Final[tuple[str, ...]] = (
     "telemetry/temperatures/outdoor",
     "telemetry/temperatures/supply",
@@ -72,131 +72,127 @@ TELEMETRY_SUFFIXES: Final[tuple[str, ...]] = (
     "telemetry/burner/state",
 )
 
-#: Les TROIS topics de service, dans l'ordre du recapitulatif §11.
+#: The three service topics, in the order of the §11 summary.
 #:
-#: `bridge/heartbeat` appartient bien a la surface v1, mais §9 le conserve en
-#: **SHOULD** — au seul titre de la compatibilite historique — quand les dix
-#: autres sont requis. Cette nuance est documentaire : elle n'a pas de
-#: consommateur dans ce lot et n'est donc pas encodee dans une structure.
+#: `bridge/heartbeat` does belong to the v1 surface, but §9 keeps it as **SHOULD**,
+#: solely for backward compatibility, whereas the others are required. This nuance is
+#: documentary: it has no consumer here and is therefore not encoded in a structure.
 BRIDGE_SUFFIXES: Final[tuple[str, ...]] = (
     "bridge/online",
     "bridge/telemetry_status",
     "bridge/heartbeat",
 )
 
-#: Les TREIZE suffixes de la surface v1 (§11), dans un ordre stable. Aucune
-#: autre valeur n'est publiable par la surface de lecture. Ne figurent donc pas
-#: ici, et c'est voulu : `bridge/version`
-#: (reporte, §13), la commande et les acquittements (surface transactionnelle,
-#: §14), `error/last` et `guard/*` (hors perimetre, §13), et un eventuel topic
-#: de capacites (hors v1, §10).
+#: The thirteen suffixes of the v1 surface (§11), in a stable order. The read surface
+#: may publish no other value. Deliberately not listed here: `bridge/version`
+#: (deferred, §13), the command and acknowledgements (transactional surface, §14),
+#: `error/last` and `guard/*` (out of scope, §13), and a possible capabilities topic
+#: (outside v1, §10).
 V1_SUFFIXES: Final[tuple[str, ...]] = TELEMETRY_SUFFIXES + BRIDGE_SUFFIXES
 
 
-# -- Prefixe ----------------------------------------------------------------
+# -- Prefix -----------------------------------------------------------------
 
 
 def normalize_prefix(value: str) -> str:
-    """Normalise un prefixe selon le tableau §3.3, ou refuse l'entree.
+    """Normalise a prefix according to the §3.3 table, or reject the input.
 
-    Normalisations appliquees, et AUCUNE autre — §3.3 : « Aucune correction
-    silencieuse autre que les normalisations du tableau. »
+    Normalisations applied, and no others. §3.3: "No silent correction other than the
+    normalisations in the table."
 
-    - barre oblique initiale retiree ;
-    - barre oblique terminale retiree ;
-    - barres consecutives reduites a une seule ;
-    - un prefixe a plusieurs niveaux est accepte tel quel.
+    - leading slash removed;
+    - trailing slash removed;
+    - consecutive slashes collapsed into one;
+    - a multi-level prefix is accepted as is.
 
-    Refus : chaine vide, joker `+` ou `#`, caractere de controle ou `NUL`,
-    prefixe commencant par `$`.
+    Rejected: empty string, `+` or `#` wildcard, control character or `NUL`, prefix
+    starting with `$`.
 
-    Ce que ce contrat ne dit PAS, et qui n'est donc PAS interdit ici : les
-    espaces, y compris de bordure, et tout caractere Unicode imprimable. Les
-    accepter est le comportement conservateur ; inventer une interdiction
-    produit ne l'est pas.
+    The contract says nothing about spaces, including leading or trailing ones, or any
+    printable Unicode character, so they are not forbidden here. Accepting them is the
+    conservative behaviour; inventing a product restriction is not.
     """
     if not isinstance(value, str):
-        # Erreur de programmation. `InvalidMqttTopic` derive de `ValueError`,
-        # par coherence avec `InvalidCommandName` (C6), qui traite de meme une
-        # entree non textuelle.
+        # Programming error. `InvalidMqttTopic` derives from `ValueError`, consistent
+        # with `InvalidCommandName` (C6), which treats non-text input the same way.
         raise InvalidMqttTopic(
-            f"le prefixe doit etre une chaine, recu {type(value).__name__}"
+            f"the prefix must be a string, got {type(value).__name__}"
         )
 
     _reject_forbidden(value, "prefix")
 
-    # Un unique passage retire les barres de bordure ET reduit les barres
-    # consecutives : les segments vides sont simplement ecartes.
+    # A single pass removes leading/trailing slashes and collapses consecutive ones:
+    # empty segments are simply dropped.
     normalized = "/".join(segment for segment in value.split("/") if segment != "")
 
     if normalized == "":
-        # Couvre la chaine vide du tableau, et le cas ou l'entree ne contient
-        # que des barres : le prefixe EFFECTIF serait vide, donc aucun espace
-        # de noms, donc le risque de collision que §3.3 refuse explicitement.
+        # Covers the empty string from the table, and input made only of slashes: the
+        # effective prefix would be empty, hence no namespace, hence the collision risk
+        # that §3.3 explicitly refuses.
         raise InvalidMqttTopic(
-            "le prefixe ne peut pas etre vide : un espace de noms est obligatoire"
+            "the prefix must not be empty: a namespace is required"
         )
 
     if normalized.startswith("$"):
-        # Controle porte sur le prefixe NORMALISE : `/$SYS` doit etre refuse au
-        # meme titre que `$SYS`, puisque le topic produit commencerait par `$`.
+        # Checked on the normalised prefix: `/$SYS` must be rejected just like `$SYS`,
+        # since the resulting topic would start with `$`.
         raise InvalidMqttTopic(
-            "un prefixe commencant par '$' vise un espace reserve du broker"
+            "a prefix starting with '$' targets a namespace reserved by the broker"
         )
 
     return normalized
 
 
-# -- Suffixe et assemblage --------------------------------------------------
+# -- Suffix and assembly ----------------------------------------------------
 
 
 def build_topic(prefix: str, suffix: str) -> str:
-    """Assemble un topic : `<prefixe_normalise>/<suffixe>` (§3.2).
+    """Assemble a topic: `<normalised_prefix>/<suffix>` (§3.2).
 
-    Le suffixe est transmis **tel quel**, jamais normalise : §3.2 exige que les
-    suffixes contractuels soient invariants et **MUST NOT** dependre de la
-    valeur du prefixe. Un suffixe mal forme est donc refuse, jamais corrige.
+    The suffix is passed through **as is**, never normalised: §3.2 requires contractual
+    suffixes to be invariant and they **MUST NOT** depend on the prefix value. A
+    malformed suffix is therefore rejected, never corrected.
     """
     return f"{normalize_prefix(prefix)}/{_validate_suffix(suffix)}"
 
 
 def _validate_suffix(suffix: str) -> str:
-    """Valide la syntaxe d'un suffixe et le rend inchange.
+    """Validate the syntax of a suffix and return it unchanged.
 
-    Refus : entree non textuelle, chaine vide, barre de bordure, barres
-    consecutives, joker, caractere de controle.
+    Rejected: non-text input, empty string, leading or trailing slash, consecutive
+    slashes, wildcard, control character.
 
-    `$` n'est PAS refuse ici. §3.3 ne l'interdit qu'en tete de PREFIXE, et un
-    suffixe n'est jamais en tete d'un topic — le prefixe le precede toujours.
-    L'espace reserve du broker ne peut donc pas etre atteint par un suffixe.
-    Aucun des onze suffixes de la v1 n'en contient.
+    `$` is not rejected here. §3.3 only forbids it at the start of a prefix, and a suffix
+    is never at the start of a topic since the prefix always precedes it. The namespace
+    reserved by the broker therefore cannot be reached through a suffix. None of the v1
+    suffixes contains one.
     """
     if not isinstance(suffix, str):
         raise InvalidMqttTopic(
-            f"le suffixe doit etre une chaine, recu {type(suffix).__name__}"
+            f"the suffix must be a string, got {type(suffix).__name__}"
         )
     if suffix == "":
-        raise InvalidMqttTopic("le suffixe ne peut pas etre vide")
+        raise InvalidMqttTopic("the suffix must not be empty")
 
-    _reject_forbidden(suffix, "suffixe")
+    _reject_forbidden(suffix, "suffix")
 
     if suffix.startswith("/") or suffix.endswith("/"):
         raise InvalidMqttTopic(
-            f"le suffixe ne doit porter aucune barre de bordure : {suffix!r}"
+            f"the suffix must not have a leading or trailing slash: {suffix!r}"
         )
     if "//" in suffix:
         raise InvalidMqttTopic(
-            f"le suffixe ne doit pas contenir de barres consecutives : {suffix!r}"
+            f"the suffix must not contain consecutive slashes: {suffix!r}"
         )
     return suffix
 
 
 def _reject_forbidden(value: str, kind: str) -> None:
-    """Refuse les jokers MQTT et les caracteres de controle."""
+    """Reject MQTT wildcards and control characters."""
     for wildcard in _WILDCARDS:
         if wildcard in value:
             raise InvalidMqttTopic(
-                f"le {kind} ne doit pas contenir le joker MQTT {wildcard!r}"
+                f"the {kind} must not contain the MQTT wildcard {wildcard!r}"
             )
     if _CONTROL_CHARS.search(value):
-        raise InvalidMqttTopic(f"le {kind} contient un caractere de controle")
+        raise InvalidMqttTopic(f"the {kind} contains a control character")

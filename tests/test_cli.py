@@ -169,7 +169,7 @@ def test_erreur_de_configuration_rend_deux_sans_trace(tmp_path, capsys) -> None:
     code = main(["--config", str(mauvais)])
     capture = capsys.readouterr()
     assert code == CODE_CONFIGURATION
-    assert "configuration invalide" in capture.err
+    assert "invalid configuration" in capture.err
     assert "[mqtt].hots" in capture.err
     assert "Traceback" not in capture.err
     assert capture.out == ""
@@ -178,7 +178,7 @@ def test_erreur_de_configuration_rend_deux_sans_trace(tmp_path, capsys) -> None:
 def test_fichier_absent_rend_deux(tmp_path, capsys) -> None:
     code = main(["--config", str(tmp_path / "nexiste.pas")])
     assert code == CODE_CONFIGURATION
-    assert "introuvable" in capsys.readouterr().err
+    assert "file not found" in capsys.readouterr().err
 
 
 def test_le_secret_n_apparait_dans_aucun_message(tmp_path, capsys, monkeypatch) -> None:
@@ -205,7 +205,7 @@ def test_une_panne_du_cycle_de_vie_n_est_pas_convertie(
     with pytest.raises(OSError) as capture:
         main(["--config", str(config_valide)])
     assert capture.value is origine
-    assert "configuration invalide" not in capsys.readouterr().err
+    assert "invalid configuration" not in capsys.readouterr().err
 
 
 def test_un_exception_group_traverse_intact(config_valide, lifecycle_double) -> None:
@@ -390,7 +390,7 @@ def test_python_m_boilerack_config_absent(tmp_path) -> None:
         cwd=str(root),
     )
     assert proc.returncode == CODE_CONFIGURATION
-    assert "configuration invalide" in proc.stderr
+    assert "invalid configuration" in proc.stderr
     assert "Traceback" not in proc.stderr
 
 

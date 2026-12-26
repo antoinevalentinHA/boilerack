@@ -1,39 +1,41 @@
-"""Puits de preuve de campagne — depot sur disque, HORS de l'adaptateur.
+"""Campaign evidence sink: writes to disk, outside the adapter.
 
-POURQUOI CE MODULE EXISTE, ET HORS DE L'ADAPTATEUR
-    `g2-sortie-preuve-transport.md` §5.1, clause 2 : « L'adaptateur n'ecrit
-    rien. `FileEvidenceSink` vit HORS de l'adaptateur, dans son propre module,
-    cable a la composition. » L'adaptateur d'ecriture reste synchrone et sans
-    etat au-dela de sa configuration (W4-A §14) ; toute l'entree-sortie de
-    capture est ici.
+WHY THIS MODULE EXISTS, AND WHY IT IS OUTSIDE THE ADAPTER
+    `g2-sortie-preuve-transport.md` §5.1, clause 2: "The adapter writes nothing.
+    `FileEvidenceSink` lives outside the adapter, in its own module, wired at
+    composition time." The write adapter stays synchronous and stateless beyond its
+    configuration (W4-A §14); all capture I/O is here.
 
-CE QU'IL DEPOSE, ET RIEN D'AUTRE
-    Trois fichiers par invocation d'ecriture, a la forme de W4-C §10 :
+WHAT IT WRITES, AND NOTHING ELSE
+    Three files per write invocation, in the form of W4-C §10:
 
-        <NN>-ecriture.out    octets BRUTS et INTEGRAUX de `stdout`
-        <NN>-ecriture.err    octets BRUTS et INTEGRAUX de `stderr`
-        <NN>-ecriture.meta   ligne d'invocation, code retour, duree, horodatage
+        <NN>-ecriture.out    raw, complete `stdout` bytes
+        <NN>-ecriture.err    raw, complete `stderr` bytes
+        <NN>-ecriture.meta   invocation line, return code, duration, timestamp
 
-    `.out` et `.err` ne sont JAMAIS fusionnes : W4-A §18, obligation 5.
+    `.out` and `.err` are never merged: W4-A §18, obligation 5.
 
-L'EXCEPTION QUI L'AUTORISE
-    W4-A §17 interdit a l'adaptateur de creer un systeme d'observabilite
-    nouveau, « ni metrique, ni compteur, ni fichier ». Le present depot n'existe
-    qu'au titre de l'exception bornee qui y a ete portee : opt-in, inerte par
-    defaut, bornee a la duree d'une campagne, hors de l'adaptateur, sans
-    metrique ni compteur, ecriture seulement, et sans effet sur un verdict.
+    The French file names (`ecriture`: write) and `.meta` keys (`rang`: rank,
+    `horodatage`: timestamp) are part of the evidence format. Do not translate them.
 
-CE QU'IL NE FAIT PAS
-    Il ne publie sur AUCUN topic MQTT. Il ne cree ni metrique ni compteur
-    d'observabilite. Il ne retient AUCUNE observation : il ecrit et oublie.
-    Il n'est jamais cable sur le chemin de LECTURE.
+THE EXCEPTION THAT ALLOWS IT
+    W4-A §17 forbids the adapter to create a new observability system, "neither
+    metric, nor counter, nor file". This sink exists only under the bounded
+    exception recorded there: opt-in, inert by default, limited to the duration of a
+    campaign, outside the adapter, without metric or counter, writes only, and with
+    no effect on any verdict.
 
-LE SEUL ETAT, ET POURQUOI IL EST ADMIS
-    Un compteur monotone, borne a la campagne, qui numerote les captures. Il ne
-    contredit pas la clause de non-retention : celle-ci porte sur
-    l'OBSERVATION, non sur un rang. Le numero n'est JAMAIS derive d'une horloge
-    — W4-C §10 maintient une reserve d'horloge, et un nom derive d'une horloge
-    qui a bouge produirait un ordre faux, ou une collision.
+WHAT IT DOES NOT DO
+    It publishes to no MQTT topic. It creates no observability metric or counter. It
+    retains no observation: it writes and forgets. It is never wired into the read
+    path.
+
+THE ONLY STATE, AND WHY IT IS ACCEPTABLE
+    A monotonic counter, scoped to the campaign, that numbers the captures. It does
+    not contradict the non-retention clause, which is about the observation, not a
+    rank. The number is never derived from a clock: W4-C §10 maintains a clock
+    caveat, and a name derived from a clock that moved would give a wrong order, or a
+    collision.
 """
 
 from __future__ import annotations
@@ -47,15 +49,15 @@ __all__ = ["FileEvidenceSink"]
 
 
 class FileEvidenceSink:
-    """Depose la signature brute d'une ecriture dans un repertoire d'atelier.
+    """Writes the raw signature of a write into a workspace directory.
 
-    `repertoire` DOIT etre l'atelier de `EI-1`..`EI-4`, hors de tout depot
-    versionne — `g2-sortie-preuve-transport.md` §6.2. Ce module ne le verifie
-    pas : la verification est un acte de campagne, consigne par l'exploitant,
-    et l'inventer ici transformerait une preuve en controle automatique.
+    `directory` must be the workspace of `EI-1`..`EI-4`, outside any versioned
+    repository (`g2-sortie-preuve-transport.md` §6.2). This module does not check it:
+    that verification is a campaign act recorded by the operator, and inventing it here
+    would turn evidence into an automatic check.
 
-    `horloge` ne sert qu'a l'horodatage porte dans `.meta`, ou il est une
-    DONNEE. Elle ne participe a aucun nom de fichier.
+    `clock` is used only for the timestamp carried in `.meta`, where it is data. It
+    plays no part in any file name.
     """
 
     def __init__(self, directory: str | Path, *, clock: Clock) -> None:
@@ -64,32 +66,32 @@ class FileEvidenceSink:
         self._rank = 0
 
     def record(self, observation: WriteObservation) -> None:
-        """Depose les trois fichiers de `observation`. Ne rend rien.
+        """Writes the three files for `observation`. Returns nothing.
 
-        Cette methode PEUT lever : l'appelant — `VClientCli.write` — intercepte
-        et journalise borne, de sorte qu'aucun verdict n'en depende. Ce contrat
-        est celui de `g2-sortie-preuve-transport.md` §5.1, clause 3, et il vaut
-        mieux qu'un echec silencieux ici : l'absence de fichier vaut constat.
+        This method may raise: the caller, `VClientCli.write`, intercepts the exception and
+        logs it in bounded form, so that no verdict depends on it. That is the contract of
+        `g2-sortie-preuve-transport.md` §5.1, clause 3, and it is better than failing
+        silently here: a missing file is itself a finding.
         """
         self._rank += 1
         prefix = self._directory / f"{self._rank:02d}-ecriture"
 
         self._directory.mkdir(parents=True, exist_ok=True)
-        # Octets BRUTS, en binaire : aucun decodage, aucune substitution, aucune
-        # normalisation de fin de ligne. Ce sont les octets que le transport a
-        # rendus, et la preuve porte sur eux.
+        # Raw bytes, in binary mode: no decoding, no substitution, no newline
+        # normalisation. These are the bytes the transport returned, and they are what
+        # the evidence is about.
         #
-        # CREATION EXCLUSIVE — « x », jamais « w ». Une capture existante n'est
-        # JAMAIS ecrasee : sur un atelier deja peuple, le depot ECHOUE au lieu
-        # de detruire une preuve. L'echec remonte a l'adaptateur, qui
-        # l'intercepte et le journalise borne ; aucun verdict n'en depend, et
-        # l'absence du fichier vaut constat.
+        # Exclusive creation: "x", never "w". An existing capture is never overwritten:
+        # in an already populated workspace the write fails instead of destroying
+        # evidence. The failure propagates to the adapter, which intercepts it and logs
+        # it in bounded form; no verdict depends on it, and the missing file is itself a
+        # finding.
         self._write_exclusive(prefix.with_suffix(".out"), observation.stdout)
         self._write_exclusive(prefix.with_suffix(".err"), observation.stderr)
 
         timestamp = self._clock.now().isoformat().replace("+00:00", "Z")
-        # La ligne d'invocation est ecrite VERBATIM, argument par argument, sans
-        # citation ni echappement : la reconstituer serait l'interpreter.
+        # The invocation line is written verbatim, argument by argument, without quoting
+        # or escaping: reconstructing it would be interpreting it.
         lines = [
             f"rang: {self._rank}",
             f"horodatage: {timestamp}",
@@ -105,12 +107,11 @@ class FileEvidenceSink:
 
     @staticmethod
     def _write_exclusive(path: Path, content: bytes) -> None:
-        """Cree le fichier, ou leve. Ne remplace JAMAIS un fichier existant.
+        """Creates the file, or raises. Never replaces an existing file.
 
-        `"xb"` leve `FileExistsError` si la cible existe deja. C'est le
-        comportement voulu : une preuve de campagne qui en ecraserait une autre
-        serait pire qu'absente, puisqu'elle serait indiscernable d'une preuve
-        complete.
+        `"xb"` raises `FileExistsError` if the target already exists. This is intended:
+        campaign evidence that overwrote another capture would be worse than missing, since
+        it would be indistinguishable from complete evidence.
         """
         with open(path, "xb") as file:
             file.write(content)

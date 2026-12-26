@@ -1,6 +1,6 @@
-"""Espace de noms interne et PROVISOIRE.
+"""Internal, PROVISIONAL namespace.
 
-Contient les primitives du bridge de production isolees pour caracterisation.
-Ne fait pas partie de l'API publique de boilerack et n'a pas vocation a durer :
-son contenu sera factorise en C3 puis ce paquet disparaitra.
+Contains primitives of the original production bridge, isolated for
+characterisation. It is not part of boilerack's public API and is not meant to
+last: once its contents have been factored out, this package will disappear.
 """

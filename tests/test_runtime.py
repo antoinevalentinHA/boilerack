@@ -297,7 +297,7 @@ def test_config_defaut_read_surface() -> None:
     [("mqtt", "broker"), ("vclient", None), ("read_surface", 30)],
 )
 def test_config_refuse_un_type_errone(field_label: str, value: object) -> None:
-    with pytest.raises(ValueError, match="doit etre un"):
+    with pytest.raises(ValueError, match="must be a"):
         _config(**{field_label: value})
 
 
@@ -555,8 +555,8 @@ def test_start_puis_arret_de_secours_echouent_tous_deux() -> None:
 
 
 def test_due_at_echoue() -> None:
-    journal = _JournalQuiLeve("due_at", RuntimeError("sans start"))
-    with pytest.raises(RuntimeError, match="sans start"):
+    journal = _JournalQuiLeve("due_at", RuntimeError("without a prior start"))
+    with pytest.raises(RuntimeError, match="without a prior start"):
         _runner(journal).run()
     assert journal.appels == ["start", "due_at", "stop"]  # l'arret est tente
 

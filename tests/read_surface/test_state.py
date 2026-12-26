@@ -79,7 +79,7 @@ def test_etat_gele() -> None:
 
 
 def test_chain_cause_interdite_quand_ok() -> None:
-    with pytest.raises(ValueError, match="nulle quand chain_status vaut ok"):
+    with pytest.raises(ValueError, match="null when chain_status is ok"):
         ReadSurfaceState(
             measurements={},
             chain_status=ChainStatus.OK,
@@ -93,17 +93,17 @@ def test_chain_cause_interdite_quand_ok() -> None:
 
 
 def test_estampilles_solidaires_wall_seule() -> None:
-    with pytest.raises(ValueError, match="ensemble"):
+    with pytest.raises(ValueError, match="set together"):
         MeasurementState(last_success_wall=_DEBUT)
 
 
 def test_estampilles_solidaires_monotone_seul() -> None:
-    with pytest.raises(ValueError, match="ensemble"):
+    with pytest.raises(ValueError, match="set together"):
         MeasurementState(last_success_monotonic=10.0)
 
 
 def test_datetime_naif_refuse() -> None:
-    with pytest.raises(ValueError, match="fuseau horaire"):
+    with pytest.raises(ValueError, match="time zone"):
         MeasurementState(
             last_success_wall=datetime(2026, 8, 2, 20, 0, 0), last_success_monotonic=1.0
         )
@@ -234,7 +234,7 @@ def test_echec_ne_lit_pas_l_horloge() -> None:
 
 
 def test_role_inconnu_refuse() -> None:
-    with pytest.raises(ValueError, match="role inconnu"):
+    with pytest.raises(ValueError, match="role unknown"):
         record_result(_initial(), "inexistant", TransportStatus.OK, _clock())
 
 
@@ -262,7 +262,7 @@ class _HorlogeBancale:
 
 def test_horloge_murale_naive_refusee() -> None:
     bancale = _HorlogeBancale(datetime(2026, 8, 2, 20, 0, 0), 1000.0)
-    with pytest.raises(ValueError, match="fuseau horaire"):
+    with pytest.raises(ValueError, match="time zone"):
         record_result(_initial(), "supply_temperature", TransportStatus.OK, bancale)  # type: ignore[arg-type]
 
 
@@ -277,7 +277,7 @@ def test_recul_monotone_refuse() -> None:
     """Borner a zero publierait la fraicheur maximale pour une horloge cassee."""
     st = record_result(_initial(), "supply_temperature", TransportStatus.OK, _clock())
     recule = _HorlogeBancale(_DEBUT + timedelta(seconds=10), 900.0)
-    with pytest.raises(ValueError, match="recule"):
+    with pytest.raises(ValueError, match="went backwards"):
         record_result(st, "supply_temperature", TransportStatus.OK, recule)  # type: ignore[arg-type]
 
 
@@ -413,12 +413,12 @@ def test_cause_ignore_les_mesures_hors_cycle() -> None:
 def test_cycle_vide_refuse() -> None:
     """§8.2 : un ensemble vide satisferait vacuement « termine » et basculerait
     la chaine en `unavailable`."""
-    with pytest.raises(ValueError, match="cycle vide"):
+    with pytest.raises(ValueError, match="empty cycle"):
         complete_cycle(_initial(), {})
 
 
 def test_cycle_role_inconnu_refuse() -> None:
-    with pytest.raises(ValueError, match="role inconnu"):
+    with pytest.raises(ValueError, match="role unknown"):
         complete_cycle(_initial(), {"inexistant": TransportStatus.OK})
 
 
@@ -436,12 +436,12 @@ def test_incoherence_avec_last_result_refusee() -> None:
     """Le cycle annonce un statut que `record_result` n'a pas enregistre."""
     c = _clock()
     st = record_result(_initial(), "supply_temperature", TransportStatus.OK, c)
-    with pytest.raises(ValueError, match="incoherence"):
+    with pytest.raises(ValueError, match="inconsistency"):
         complete_cycle(st, {"supply_temperature": TransportStatus.TIMEOUT})
 
 
 def test_cloture_sans_enregistrement_prealable_refusee() -> None:
-    with pytest.raises(ValueError, match="incoherence"):
+    with pytest.raises(ValueError, match="inconsistency"):
         complete_cycle(_initial(), {"supply_temperature": TransportStatus.OK})
 
 

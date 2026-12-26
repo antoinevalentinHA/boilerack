@@ -379,7 +379,7 @@ def test_handler_absent_message_ignore(caplog) -> None:
     adapter, fake = _adapter()
     with caplog.at_level(logging.WARNING):
         fake.fire_on_message(FakeMqttMessage(topic="t", payload=b"x"))
-    assert any("sans handler" in r.message for r in caplog.records)
+    assert any("with no registered handler" in r.message for r in caplog.records)
 
 
 def test_handler_remplace() -> None:
@@ -513,7 +513,7 @@ def test_exception_du_handler_de_connexion_absorbee(caplog) -> None:
     with caplog.at_level(logging.ERROR):
         fake.fire_on_connect(success=True)
         fake.fire_on_disconnect(reason=7)
-    assert any("handler de connexion" in r.message for r in caplog.records)
+    assert any("connection handler raised" in r.message for r in caplog.records)
 
 
 def test_le_callback_est_possible_seulement_apres_l_ouverture_reseau() -> None:
@@ -788,7 +788,7 @@ def test_echec_de_restauration_journalise_avec_le_topic(caplog) -> None:
         fake.fire_on_connect(success=True)
     trace = "\n".join(r.getMessage() for r in caplog.records)
     assert "perdu" in trace
-    assert "echec" in trace
+    assert "failed" in trace
 
 
 def test_echec_de_restauration_non_propage() -> None:

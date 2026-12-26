@@ -211,25 +211,25 @@ def test_borne_atteinte_par_le_subnormal_negatif() -> None:
     "value", [float("nan"), float("inf"), float("-inf"), -float("nan")]
 )
 def test_valeurs_non_finies_refusees(value: float) -> None:
-    with pytest.raises(ValueError, match="non finie"):
+    with pytest.raises(ValueError, match="non-finite value"):
         format_scalar(value)
 
 
 @pytest.mark.parametrize("value", [None, "28.0", b"28.0", [28.0], {"v": 1}])
 def test_valeurs_non_numeriques_refusees(value: object) -> None:
-    with pytest.raises(ValueError, match="attend un nombre"):
+    with pytest.raises(ValueError, match="expects a number"):
         format_scalar(value)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("value", [True, False])
 def test_booleens_refuses(value: bool) -> None:
     """`isinstance(True, int)` vaut `True` : le booleen est ecarte explicitement."""
-    with pytest.raises(ValueError, match="attend un nombre"):
+    with pytest.raises(ValueError, match="expects a number"):
         format_scalar(value)  # type: ignore[arg-type]
 
 
 def test_entier_trop_grand_pour_un_flottant_refuse() -> None:
-    with pytest.raises(ValueError, match="non representable"):
+    with pytest.raises(ValueError, match="cannot be represented"):
         format_scalar(10**400)  # type: ignore[arg-type]
 
 

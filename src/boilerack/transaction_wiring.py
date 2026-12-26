@@ -1,35 +1,27 @@
-"""Couture runtime de la voie transactionnelle (lot W3).
+"""Runtime seam of the transactional path (lot W3).
 
-Assemble W0 + W1 + W2 en un objet unique, `TransactionSurface`, que la boucle du
-runner pilote. Ce module ne decide RIEN : il applique.
+Assembles W0 + W1 + W2 into a single object, `TransactionSurface`, driven by the
+runner's loop. This module decides nothing: it applies.
 
-    W1 -> quel topic, quel QoS, quel prefixe d'ACK
-    W2 -> quel fil, quelle cadence, quel ordre, quel demarrage, quel arret
-    W0 -> la souscription survit a une reconnexion, sans que ce module s'en mele
+    W1 -> which topic, which QoS, which ACK prefix
+    W2 -> which thread, which cadence, which order, which startup, which shutdown
+    W0 -> the subscription survives a reconnection without this module's involvement
 
-FRONTIERE W4 — UNE ABSTENTION FALSIFIABLE, PLUS UNE IMPOSSIBILITE
-    `build_transaction_surface` exige un `VClient` (donc `read` ET `write`) et un
-    `Profile`. Or, dans ce depot :
+W4 boundary: closed by default
+    `build_transaction_surface` requires a `VClient` (hence `read` and `write`) and a
+    `Profile`. Both exist: the writing `VClient` since W4-B (`adapters.vclient_write`) and
+    the real `Profile` since W4-D (`core.production_profile`).
 
-    - un `VClient` ecrivain EXISTE depuis W4-B — `adapters.vclient_write` —,
-      mais aucun module de production ne le construit ;
-    - un `Profile` reel EXISTE depuis W4-D — `core.production_profile` —, mais
-      aucun module de production ne l'appelle.
+    What keeps the path closed is therefore not a missing dependency: a caller that
+    assembles them gets a working surface. The only production code that does so is
+    `lifecycle` (W4-E), and only when the configuration sets
+    `[transaction_surface].enabled` to `true`. This is a weaker guarantee than an
+    impossibility, so dedicated tests make it falsifiable rather than declarative.
 
-    LA BARRIERE A CHANGE DE NATURE, ET IL FAUT LE DIRE
-        Ce n'est plus un TYPE que rien ne peut satisfaire : les deux
-        dependances existent desormais, et un appelant qui les assemblerait
-        obtiendrait une surface fonctionnelle. La fermeture ne tient donc plus
-        a une impossibilite, mais au fait que RIEN NE LES COMPOSE.
-
-        C'est une garantie plus faible, et des tests dedies la rendent
-        falsifiable plutot que declarative. Ouvrir la voie relève de W4-E, et de
-        lui seul.
-
-CE QUE CE MODULE NE FAIT PAS
-    Aucun decodage JSON, aucune validation, aucune deduplication : W1 §11.3 remet
-    le payload BRUT au coeur, qui est seul juge. Aucun retry d'ACK, aucun SUBACK,
-    aucun second client MQTT, aucun verrou ajoute au coeur.
+What this module does not do
+    No JSON decoding, no validation, no deduplication: W1 §11.3 hands the raw payload to the
+    core, which is the sole judge. No ACK retry, no SUBACK, no second MQTT client, no lock
+    added to the core.
 """
 
 from __future__ import annotations
@@ -49,24 +41,24 @@ __all__ = ["COMMAND_QOS", "TransactionSurface", "build_transaction_surface"]
 
 logger = logging.getLogger(__name__)
 
-#: QoS de souscription au topic de commande. W1 §7.3 l'exige EXPLICITE : la
-#: valeur par defaut de `MqttClient.subscribe` est 0, et s'y fier reviendrait a
-#: demander QoS 0 sans le dire.
+#: Subscription QoS for the command topic. W1 §7.3 requires it to be explicit: the default
+#: of `MqttClient.subscribe` is 0, and relying on it would mean requesting QoS 0 without
+#: saying so.
 COMMAND_QOS: Final = 1
 
 
 class TransactionSurface:
-    """Voie transactionnelle cablee, pilotee de l'exterieur par le proprietaire.
+    """Wired transactional path, driven from outside by its owner.
 
-    Trois methodes, appelees dans cet ordre exact par la boucle du runner
-    (W2 §13.3), APRES `run_due()` :
+    Three methods, called in this exact order by the runner's loop (W2 §13.3), after
+    `run_due()`:
 
-        install()        une fois, AVANT connect()
-        admit_one()    au plus UNE admission par iteration
-        execute_one()    au plus UNE execution par iteration
+        install()        once, before connect()
+        admit_one()      at most one admission per iteration
+        execute_one()    at most one execution per iteration
 
-    Aucune de ces methodes n'est appelee depuis le fil reseau de Paho. Le seul
-    code qui s'y execute est `_deposit`, qui ne fait qu'un depot borne.
+    None of these methods is called from Paho's network thread. The only code running there
+    is `_deposit`, which performs nothing but a bounded deposit.
     """
 
     def __init__(
@@ -83,58 +75,55 @@ class TransactionSurface:
         self._command_topic = command_topic
         self._installed = False
 
-    # -- installation, AVANT connect ----------------------------------------
+    # -- installation, before connect ----------------------------------------
 
     def install(self) -> None:
-        """Enregistre le gestionnaire PUIS souscrit. A appeler avant `connect()`.
+        """Register the handler, then subscribe. Must be called before `connect()`.
 
-        L'ordre importe deux fois :
+        The order matters twice:
 
-        - W2 §18.3 — le gestionnaire doit etre en place avant qu'un rappel soit
-          possible. `PahoMqttClient._handler` est ecrit ici et lu par
-          `_on_message` sans verrou ; poser l'ecriture avant `connect()` rend
-          cette absence de verrou sure PAR CONSTRUCTION, jamais par
-          chronometrie. C'est le raisonnement deja tenu par C11 pour
-          `mark_connected()` ;
-        - W1 §7.2 — une seule souscription, a ce seul topic, sans joker.
+        - W2 §18.3: the handler must be in place before any callback is possible.
+          `PahoMqttClient._handler` is written here and read by `_on_message` without a lock;
+          performing the write before `connect()` makes this absence of a lock safe by
+          construction, never by timing. C11 applies the same reasoning to
+          `mark_connected()`;
+        - W1 §7.2: a single subscription, to this one topic, with no wildcard.
 
-        La souscription est demandee meme hors connexion : W0 enregistre
-        l'intention INCONDITIONNELLEMENT et la reemet apres chaque CONNACK
-        reussi. Ce module ne duplique donc aucune logique de reconnexion.
+        The subscription is requested even while disconnected: W0 records the intent
+        unconditionally and reissues it after each successful CONNACK. This module therefore
+        duplicates no reconnection logic.
 
-        `TransactionalCore.attach()` n'est PAS utilise : il cablerait `submit`
-        directement sur le rappel, ce que W2 §12.1.2 interdit en runtime.
+        `TransactionalCore.attach()` is not used: it would wire `submit` directly to the
+        callback, which W2 §12.1.2 forbids at runtime.
         """
         if self._installed:
-            raise RuntimeError("la surface transactionnelle est deja installee.")
+            raise RuntimeError("the transactional surface is already installed.")
         self._mqtt.set_message_handler(self._deposit)
         self._mqtt.subscribe(self._command_topic, qos=COMMAND_QOS)
         self._installed = True
 
-    # -- contexte de rappel Paho : depot, et rien d'autre --------------------
+    # -- Paho callback context: deposit and nothing else ---------------------
 
     def _deposit(self, message: Message) -> None:
-        """Unique code execute sur le fil reseau de Paho (W2 §14.1).
+        """The only code executed on Paho's network thread (W2 §14.1).
 
-        Ne publie pas, ne lit pas `vclient`, ne touche aucune structure du coeur,
-        ne prend aucun verrou, et ne bloque jamais. La valeur rendue par `offer`
-        est volontairement ignoree : un debordement se journalise, il ne
-        s'acquitte pas (W2 §16.4).
+        Does not publish, does not read `vclient`, touches no core structure, takes no lock
+        and never blocks. The value returned by `offer` is deliberately ignored: an
+        overflow is logged, not acknowledged (W2 §16.4).
         """
         self._intake.offer(message)
 
-    # -- proprietaire : admission puis execution ----------------------------
+    # -- owner: admission, then execution ------------------------------------
 
     def admit_one(self) -> bool:
-        """Admet AU PLUS UN message. Rend `True` si un message a ete admis.
+        """Admit at most one message. Return `True` if a message was admitted.
 
-        W2 §13.1 : une admission par iteration. C'est la seule cadence pour
-        laquelle l'admission n'alimente pas le coeur plus vite que l'execution ne
-        le vide ; la profondeur de la file du coeur revient donc a zero a la fin
-        de chaque iteration nominale.
+        W2 §13.1: one admission per iteration. It is the only cadence at which admission does
+        not feed the core faster than execution drains it; the core's queue depth therefore
+        returns to zero at the end of each nominal iteration.
 
-        La valeur rendue par `submit` est ignoree : W1 §11.4 interdit de fonder
-        un comportement dessus, l'acquittement passant par MQTT.
+        The value returned by `submit` is ignored: W1 §11.4 forbids basing any behaviour on it,
+        since acknowledgement goes through MQTT.
         """
         message = self._intake.poll()
         if message is None:
@@ -143,14 +132,14 @@ class TransactionSurface:
         return True
 
     def execute_one(self) -> None:
-        """Execute AU PLUS UNE transaction admise (W2 §13.1).
+        """Execute at most one admitted transaction (W2 §13.1).
 
-        `process_next()` rend `None` sans rien faire quand la file est vide :
-        « au plus une » n'est jamais transforme en « exactement une ».
+        `process_next()` returns `None` and does nothing when the queue is empty: "at most one"
+        is never turned into "exactly one".
 
-        `drain()` n'est appele NI ici, NI a l'arret (W2 §19.5, §21) : il herite
-        de la non-borne de l'ecriture, et un drainage complet excede la marge de
-        `TimeoutStopSec` etablie par C12 §10.
+        `drain()` is called neither here nor at shutdown (W2 §19.5, §21): it inherits the
+        unboundedness of the write, and a full drain exceeds the `TimeoutStopSec` margin
+        established by C12 §10.
         """
         self._core.process_next()
 
@@ -183,40 +172,36 @@ def build_transaction_surface(
     queue_capacity: int = DEFAULT_QUEUE_CAPACITY,
     intake_capacity: int | None = None,
 ) -> TransactionSurface:
-    """Compose la voie transactionnelle. **Seul endroit** ou elle est assemblee.
+    """Compose the transactional path. The **only place** where it is assembled.
 
-    `mqtt` est l'instance DEJA construite par la racine de composition : W1 §7.5
-    n'admet qu'un seul client MQTT en runtime, et W2 §26 le rappelle. Aucune
-    seconde instance, aucun second `client_id`, aucune seconde boucle reseau.
+    `mqtt` is the instance already constructed by the composition root: W1 §7.5 allows only one
+    MQTT client at runtime, and W2 §26 restates it. No second instance, no second `client_id`,
+    no second network loop.
 
-    `clock` doit etre l'instance DEJA remise au runner et au publieur (W2, A-9) :
-    sans quoi le temps du coeur et celui de la boucle divergeraient.
+    `clock` must be the instance already given to the runner and the publisher (W2, A-9):
+    otherwise the core's time and the loop's would diverge.
 
-    AUTORITES DE CONFIGURATION — `config.command_topic` et
-    `config.ack_topic_prefix` sont transmis EXPLICITEMENT. Le defaut de
-    `TransactionalCore` reste un defaut de bibliotheque, mais la composition ne
-    s'y fie pas : W1 §8.3 a supprime la double autorite, et laisser le defaut
-    agir la recreerait.
+    Configuration authorities: `config.command_topic` and `config.ack_topic_prefix` are passed
+    explicitly. The `TransactionalCore` default remains a library default, but the composition
+    does not rely on it: W1 §8.3 removed the double authority, and letting the default apply
+    would recreate it.
 
-    CAPACITE DU DEPOT — W2 §16.3 : la capacite MUST etre >= `queue_capacity` du
-    coeur. Cette fonction est le seul endroit qui connaisse les deux valeurs,
-    c'est donc ici que le plancher est verifie. Par defaut, la capacite du depot
-    EGALE `queue_capacity`.
+    Intake capacity (W2 §16.3): the capacity MUST be >= the core's `queue_capacity`. This
+    function is the only place that knows both values, so the floor is checked here. By default
+    the intake capacity equals `queue_capacity`.
 
-    HYPOTHESE RETENUE, ET CE QU'ELLE N'EST PAS — ce plancher n'est pas derive
-    d'un debit d'arrivee mesure : ce debit est l'inconnue I5 de W2, et ce depot
-    ne pretend pas la resoudre. `queue_capacity` est retenue parce qu'elle est la
-    seule grandeur du depot exprimant combien de commandes en attente Boilerack
-    est concu a retenir, et parce que ce plancher survit a un changement de
-    cadence. Aucune cle de configuration utilisateur n'est creee : C10 et W1 §18
-    l'interdisent.
+    Working assumption: this floor is not derived from a measured arrival rate. That rate is
+    unknown I5 of W2, and this repository does not claim to resolve it. `queue_capacity` is used
+    because it is the only quantity in the repository expressing how many pending commands
+    Boilerack is designed to hold, and because this floor survives a change of cadence. No user
+    configuration key is created: C10 and W1 §18 forbid it.
     """
     if intake_capacity is None:
         intake_capacity = queue_capacity
     if intake_capacity < queue_capacity:
         raise ValueError(
-            "W2 §16.3 : la capacite du depot doit etre >= queue_capacity du coeur "
-            f"(depot={intake_capacity}, coeur={queue_capacity})."
+            "W2 §16.3: the intake capacity must be >= the core's queue_capacity "
+            f"(intake={intake_capacity}, core={queue_capacity})."
         )
     core = TransactionalCore(
         clock=clock,

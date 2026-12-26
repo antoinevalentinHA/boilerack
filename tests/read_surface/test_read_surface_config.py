@@ -41,13 +41,13 @@ def test_periode_snapshot_valide(period: int) -> None:
 
 @pytest.mark.parametrize("period", [True, False, 30.0, "30", None])
 def test_periode_snapshot_non_entiere_refusee(period: object) -> None:
-    with pytest.raises(ValueError, match="snapshot_period_s doit etre un entier"):
+    with pytest.raises(ValueError, match="snapshot_period_s must be an integer"):
         ReadSurfaceConfig(snapshot_period_s=period)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("period", [0, -1, -30])
 def test_periode_snapshot_non_positive_refusee(period: int) -> None:
-    with pytest.raises(ValueError, match="strictement positif"):
+    with pytest.raises(ValueError, match="strictly positive"):
         ReadSurfaceConfig(snapshot_period_s=period)
 
 
@@ -65,13 +65,13 @@ def test_heartbeat_periode_positive_acceptee(period: int) -> None:
 
 @pytest.mark.parametrize("period", [True, False, 30.0, "30"])
 def test_heartbeat_non_entier_refuse(period: object) -> None:
-    with pytest.raises(ValueError, match="heartbeat_period_s doit etre un entier"):
+    with pytest.raises(ValueError, match="heartbeat_period_s must be an integer"):
         ReadSurfaceConfig(heartbeat_period_s=period)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("period", [0, -1])
 def test_heartbeat_non_positif_refuse(period: int) -> None:
-    with pytest.raises(ValueError, match="strictement positif"):
+    with pytest.raises(ValueError, match="strictly positive"):
         ReadSurfaceConfig(heartbeat_period_s=period)
 
 

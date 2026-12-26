@@ -1,51 +1,44 @@
-"""Publieur de la surface MQTT de lecture (lots C7-C3A et C7-C3B).
+"""Publisher of the MQTT read surface (lots C7-C3A and C7-C3B).
 
-Implemente :
+Implements:
 
-- **§5** — testament, `online` a la connexion, `offline` avant deconnexion
-  propre (C7-C3A) ;
-- **§7.3 ligne 1** et **§8.2** — etat et instantane de demarrage (C7-C3A) ;
-- **§4.4, §4.5, §4.6** — lecture des mesures dues, publication scalaire apres
-  succes, ordre par mesure (C7-C3B) ;
-- **§7.2, §7.4** — echeances par mesure, republication periodique de
-  l'instantane (C7-C3B) ;
-- **§8.2** — cloture de cycle et derivation de `chain` (C7-C3B) ;
-- **§9** — battement, en `SHOULD`, desactivable (C7-C3B).
+- **§5**: will, `online` on connection, `offline` before a clean disconnection
+  (C7-C3A);
+- **§7.3 row 1** and **§8.2**: startup state and snapshot (C7-C3A);
+- **§4.4, §4.5, §4.6**: reading of due measurements, scalar publication after
+  success, per-measurement ordering (C7-C3B);
+- **§7.2, §7.4**: per-measurement deadlines, periodic snapshot republication
+  (C7-C3B);
+- **§8.2**: cycle completion and derivation of `chain` (C7-C3B);
+- **§9**: heartbeat, a `SHOULD`, can be disabled (C7-C3B).
 
-PROPRIETE DU CYCLE DE CONNEXION
-    Le client MQTT et le lecteur sont **injectes**, jamais construits ici : ce
-    composant n'est pas une composition root. Il possede en revanche le cycle
-    `connect()` / `disconnect()`, et c'est necessaire : le testament doit etre
-    pose AU MOMENT de la connexion, et son topic derive du prefixe de la
-    surface de lecture. Confier la connexion a l'appelant rendrait la garantie
-    conventionnelle au lieu de structurelle.
+Ownership of the connection cycle
+    The MQTT client and the reader are **injected**, never constructed here: this
+    component is not a composition root. It does own the `connect()` / `disconnect()`
+    cycle, and has to: the will must be set at connection time, and its topic derives
+    from the read surface prefix. Leaving the connection to the caller would make the
+    guarantee conventional instead of structural.
 
-AUCUNE BOUCLE, AUCUN THREAD, AUCUN SOMMEIL
-    L'appelant pilote : il interroge `due_at()` pour savoir quand revenir, puis
-    appelle `run_due()`. Il n'existe ni `run_forever()`, ni ordonnanceur
-    interne, ni signal, ni composition root — tout cela suppose des decisions de
-    deploiement que ce lot n'a pas a prendre.
+No loop, no thread, no sleep
+    The caller drives: it queries `due_at()` to know when to come back, then calls
+    `run_due()`. There is no `run_forever()`, internal scheduler, signal handling or
+    composition root here: all of that belongs to the program, not to this component.
 
-LA VALEUR SCALAIRE EST EPHEMERE
-    Elle va du `ReadResult` au payload sans jamais entrer dans l'etat :
+The scalar value is ephemeral
+    It goes from the `ReadResult` to the payload without ever entering the state:
 
-        lecture -> publication scalaire -> projection d'etat -> instantane
+        read -> scalar publication -> state projection -> snapshot
 
-    L'etat est une PROJECTION DES ISSUES. Ni `value`, ni `raw`, ni `detail` ne
-    sont conserves.
+    The state is a projection of outcomes. Neither `value`, `raw` nor `detail` is
+    retained.
 
-LIMITE DE RECONNEXION, ASSUMEE
-    Aucune politique de reconnexion n'est implementee, et le contrat n'en
-    definit aucune — le mot « reconnexion » n'y figure pas, et §15.5 range la
-    politique de session du broker parmi les inconnues. Consequence a connaitre :
-    apres une deconnexion INATTENDUE, le broker publie le testament et le topic
-    retenu `bridge/online` passe a `offline` ; si Paho se reconnecte de
-    lui-meme, ce composant ne le voit pas — la frontiere `MqttClient` n'expose
-    aucun rappel de connexion — et le retenu restera `offline` alors que le
-    bridge est vivant, jusqu'au prochain `start()`.
-
-AUCUNE CONFORMITE PRODUCTION N'EST REVENDIQUEE : rien n'a ete eprouve contre un
-broker, un demon `vcontrold` ou une chaudiere reels.
+Reconnection
+    This component implements no reconnection policy, and the C7 contract defines none:
+    §15.5 lists the broker's session policy among the unknowns. After an unexpected
+    disconnection, the broker publishes the will and the retained `bridge/online` topic
+    becomes `offline`. If the client then reconnects on its own, the connection
+    notification (C11) arms a presence recovery, and the next `run_due()` republishes
+    `online`.
 """
 
 from __future__ import annotations
@@ -72,49 +65,49 @@ from boilerack.transport.vclient import ReadResult, TransportStatus
 
 __all__ = ["MeasurementReader", "ReadSurfacePublisher"]
 
-#: Suffixes contractuels employes ici (§11). Un test verifie qu'ils
-#: appartiennent bien a l'autorite close `V1_SUFFIXES`, ce qui interdit toute
-#: derive entre ces chaines et la surface ratifiee.
+#: Contractual suffixes used here (§11). A test checks that they belong to the closed
+#: authority `V1_SUFFIXES`, which rules out any drift between these strings and the
+#: ratified surface.
 _ONLINE_SUFFIX: Final = "bridge/online"
 _STATUS_SUFFIX: Final = "bridge/telemetry_status"
 _HEARTBEAT_SUFFIX: Final = "bridge/heartbeat"
 
-#: §4.4, §5 et §6.1 : presence, telemetrie et instantane en QoS 1, retenus.
+#: §4.4, §5 and §6.1: presence, telemetry and snapshot at QoS 1, retained.
 _QOS: Final = 1
 _RETAIN: Final = True
 
-#: §9 : le battement, lui, est en QoS 0 et **non retenu**.
+#: §9: the heartbeat is at QoS 0 and **not retained**.
 _HEARTBEAT_QOS: Final = 0
 _HEARTBEAT_RETAIN: Final = False
 
 _ONLINE: Final = b"online"
 _OFFLINE: Final = b"offline"
 
-#: Forme RFC 3339 UTC suffixee `Z`, identique a celle de l'instantane (§6.4).
-#: Un test verifie que le battement et l'instantane produisent le meme `ts` a
-#: instant egal, ce qui interdit toute derive entre les deux formateurs.
+#: RFC 3339 UTC form with a `Z` suffix, identical to the snapshot's (§6.4). A test
+#: checks that the heartbeat and the snapshot produce the same `ts` for the same
+#: instant, which rules out any drift between the two formatters.
 _TS_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 
-#: Messages des groupes d'erreurs. Non contractuels : seule importe la
-#: preservation des exceptions d'origine.
-_STOP_FAILED: Final = "echec de l'arret propre MQTT"
-_CYCLE_FAILED: Final = "echecs de publication MQTT pendant le cycle"
+#: Error group messages. Not contractual: only the preservation of the original
+#: exceptions matters.
+_STOP_FAILED: Final = "clean MQTT shutdown failed"
+_CYCLE_FAILED: Final = "MQTT publication failures during the cycle"
 
 
 class MeasurementReader(Protocol):
-    """Frontiere de LECTURE dont le publieur a besoin — et rien de plus.
+    """The read boundary the publisher needs, and nothing more.
 
-    Pourquoi un protocole etroit plutot qu'un type existant :
+    Why a narrow protocol rather than an existing type:
 
-    - `boilerack.transport.vclient.VClient` exige `read` **et** `write`, et C6 a
-      etabli que son lecteur ne doit PAS le satisfaire tant que l'ecriture n'est
-      pas caracterisee. L'annoter ainsi serait faux ;
-    - `boilerack.adapters.vclient_cli.VClientCliReader` est une classe concrete
-      d'adaptateur. L'importer ferait dependre `read_surface` de `adapters`, et
-      chargerait `subprocess` par transitivite.
+    - `boilerack.transport.vclient.VClient` requires `read` **and** `write`, and C6
+      established that its reader must not satisfy it. Annotating it that way would be
+      wrong;
+    - `boilerack.adapters.vclient_cli.VClientCliReader` is a concrete adapter class.
+      Importing it would make `read_surface` depend on `adapters`, and would load
+      `subprocess` transitively.
 
-    Le typage structurel resout les deux : `VClientCliReader` satisfait ce
-    protocole sans qu'aucun import ne les relie.
+    Structural typing solves both: `VClientCliReader` satisfies this protocol without
+    any import linking them.
     """
 
     def read(self, command: str) -> ReadResult:
@@ -122,11 +115,11 @@ class MeasurementReader(Protocol):
 
 
 class ReadSurfacePublisher:
-    """Presence, lecture des mesures dues et publications de la surface v1.
+    """Presence, reading of due measurements and publications of the v1 surface.
 
-    Ne publie que des suffixes de la surface v1 (§11) : les huit mesures,
-    `bridge/online`, `bridge/telemetry_status` et, si active,
-    `bridge/heartbeat`. Tout autre topic serait interdit.
+    Only publishes suffixes of the v1 surface (§11): the measurements, `bridge/online`,
+    `bridge/telemetry_status` and, if enabled, `bridge/heartbeat`. Any other topic would
+    be forbidden.
     """
 
     def __init__(
@@ -138,10 +131,10 @@ class ReadSurfacePublisher:
         specs: Sequence[MeasurementSpec] = V1_MEASUREMENTS,
         config: ReadSurfaceConfig | None = None,
     ) -> None:
-        # `config=None` puis construction interne, plutot qu'une instance en
-        # valeur par defaut : la dataclass est gelee, donc sans risque de
-        # partage, mais la construire ici evite tout travail a l'import du
-        # module et rend explicite le cas « aucune configuration fournie ».
+        # `config=None` followed by internal construction, rather than an instance as
+        # default value: the dataclass is frozen, so sharing would be safe, but building
+        # it here avoids any work at module import and makes the "no configuration
+        # supplied" case explicit.
         self._mqtt = mqtt
         self._clock = clock
         self._connection = connection
@@ -149,11 +142,10 @@ class ReadSurfacePublisher:
         self._specs: tuple[MeasurementSpec, ...] = tuple(specs)
         self._config = config if config is not None else ReadSurfaceConfig()
 
-        # §7.4 : la republication ne doit pas depasser la fraicheur. Ce controle
-        # depend des specs REELLEMENT injectees, il ne peut donc pas vivre dans
-        # la configuration seule. La regle est DELEGUEE a `check_snapshot_period`
-        # pour qu'elle n'existe qu'a un seul endroit : un appelant qui valide
-        # une configuration avant construction appelle la meme autorite.
+        # §7.4: republication must not exceed freshness. This check depends on the specs
+        # actually injected, so it cannot live in the configuration alone. The rule is
+        # delegated to `check_snapshot_period` so that it exists in one place only: a
+        # caller validating a configuration before construction calls the same authority.
         check_snapshot_period(self._specs, self._config.snapshot_period_s)
 
         self._online_topic = build_topic(self._config.prefix, _ONLINE_SUFFIX)
@@ -164,31 +156,30 @@ class ReadSurfacePublisher:
             for spec in self._specs
         }
 
-        # L'etat est initialise A LA CONSTRUCTION, pas dans `start()` : sa duree
-        # de vie est celle du composant, pas celle d'une connexion. Un `start()`
-        # ulterieur republie l'etat courant sans le reinitialiser.
+        # The state is initialised at construction, not in `start()`: its lifetime is that
+        # of the component, not of a connection. A later `start()` republishes the current
+        # state without resetting it.
         self._state = ReadSurfaceState.initial(self._specs)
         self._started = False
 
-        # Echeances monotones, posees a `start()`.
+        # Monotonic deadlines, set by `start()`.
         self._next_due: dict[str, float] = {}
         self._next_snapshot_due: float | None = None
         self._next_heartbeat_due: float | None = None
 
-        # C11 : la capacite de notification est REQUISE, jamais sondee. L'appel
-        # est direct — un client qui ne la porte pas fait echouer la
-        # construction, visiblement. Aucun `hasattr`, aucun repli : tolerer
-        # l'absence reviendrait a livrer une surface qui pretend honorer C7-B §5
-        # sans le pouvoir. Enregistrement PUR : aucune entree-sortie ici, et
-        # place APRES la validation, pour ne pas laisser un rappel branche sur
-        # un publieur dont la construction echoue.
+        # C11: the notification capability is required, never probed. The call is direct:
+        # a client lacking it makes construction fail visibly. No `hasattr`, no fallback:
+        # tolerating its absence would mean shipping a surface that claims to honour C7-B
+        # §5 without being able to. Pure registration: no I/O here, and placed after
+        # validation so as not to leave a callback wired to a publisher whose construction
+        # fails.
         self._mqtt.set_connection_handler(self._connection.notify)
 
     # -- inspection ----------------------------------------------------------
 
     @property
     def state(self) -> ReadSurfaceState:
-        """Etat de lecture courant (C7-C2)."""
+        """Current read state (C7-C2)."""
         return self._state
 
     @property
@@ -207,60 +198,56 @@ class ReadSurfacePublisher:
     def started(self) -> bool:
         return self._started
 
-    # -- cycle de vie --------------------------------------------------------
+    # -- lifecycle -----------------------------------------------------------
 
     def will(self) -> MqttWill:
-        """Testament de la session : `offline` retenu sur le topic de presence (§5)."""
+        """Session will: `offline` retained on the presence topic (§5)."""
         return MqttWill(
             topic=self._online_topic, payload=_OFFLINE, qos=_QOS, retain=_RETAIN
         )
 
     def start(self) -> None:
-        """Connecte avec testament, annonce la presence, publie l'instantane initial.
+        """Connect with a will, announce presence, publish the initial snapshot.
 
-        Sequence, dans cet ordre exact :
+        Sequence, in this exact order:
 
-        1. `connect(will=…)` — le testament est pose AVANT l'ouverture ;
-        2. `online` sur `<prefix>/bridge/online`, QoS 1, retenu (§5) ;
-        3. instantane initial sur `<prefix>/bridge/telemetry_status`, QoS 1,
-           retenu — §7.3 : « Apres demarrage, avant la premiere lecture :
-           aucune publication scalaire ; instantane publie avec
-           `has_value: false`, `fresh: false`, `last_result: null` » ;
-        4. **echeances posees** : toutes les mesures deviennent immediatement
-           dues, l'instantane et le battement sont replanifies a `+ periode`.
+        1. `connect(will=…)`: the will is set before the connection opens;
+        2. `online` on `<prefix>/bridge/online`, QoS 1, retained (§5);
+        3. initial snapshot on `<prefix>/bridge/telemetry_status`, QoS 1, retained.
+           §7.3: "After startup, before the first read: no scalar publication; snapshot
+           published with `has_value: false`, `fresh: false`, `last_result: null`";
+        4. **deadlines set**: all measurements become due immediately, the snapshot and
+           the heartbeat are scheduled at `+ period`.
 
-        ECHEANCES INITIALES — decision d'implementation, pas une clause. Le
-        contrat ne dit pas quand la premiere lecture doit avoir lieu. Rendre les
-        mesures immediatement dues est la lecture la plus fidele : §7.3 exige
-        que l'instantane initial precede toute lecture — ce qui est le cas —, et
-        rien n'impose d'attendre une periode entiere avant la premiere donnee.
-        Le demarrage est le premier reveil.
+        Initial deadlines are an implementation decision, not a clause: the contract does
+        not say when the first read must take place. Making measurements due immediately is
+        the most faithful reading: §7.3 requires the initial snapshot to precede any read,
+        which it does, and nothing requires waiting a whole period before the first data.
+        Startup is the first wake-up.
 
-        Aucun battement n'est publie ici : §9 ne l'exige pas, et le publier
-        laisserait croire a une vitalite que rien n'a encore etablie.
+        No heartbeat is published here: §9 does not require it, and publishing one would
+        suggest a liveness that nothing has established yet.
 
-        HONNETETE EN CAS D'ECHEC : si une publication leve, l'exception remonte
-        telle quelle — aucune traduction, aucune taxonomie nouvelle, aucune
-        compensation non contractee. Le drapeau de cycle de vie est pose des que
-        la connexion est etablie, AVANT les publications : le client est alors
-        reellement connecte, et `stop()` reste appelable pour le refermer
-        proprement. Les echeances ne sont posees qu'apres les publications : un
-        `start()` interrompu ne laisse donc pas d'echeances a demi-armees.
+        On failure: if a publication raises, the exception propagates as is, with no
+        translation, no new taxonomy and no compensation outside the contract. The
+        lifecycle flag is set as soon as the connection is established, before the
+        publications: the client is then really connected, and `stop()` can still be called
+        to close it cleanly. Deadlines are only set after the publications, so an
+        interrupted `start()` leaves no half-armed deadlines.
         """
         if self._started:
-            raise RuntimeError("start() a deja ete appele : cycle de vie incoherent")
+            raise RuntimeError("start() has already been called: inconsistent lifecycle")
 
-        # C11 §8.3 — BASE AVANT L'OUVERTURE, et non apres les publications.
-        # A cet instant aucun appel n'a encore ete fait au transport, donc aucun
-        # rappel n'est possible : la place est sure par CONSTRUCTION, non par
-        # chronometrie. Poser la base plus tard ecraserait un echec de CONNACK
-        # deja observe, et la reussite suivante ne serait plus une transition :
-        # la reprise serait perdue.
+        # C11 §8.3: baseline set before the connection opens, not after the publications.
+        # At this point no call has been made to the transport, so no callback is possible:
+        # the placement is safe by construction, not by timing. Setting the baseline later
+        # would overwrite a CONNACK failure already observed, and the following success would
+        # no longer be a transition: the recovery would be lost.
         self._connection.mark_connected()
 
         self._mqtt.connect(will=self.will())
-        # Le client est connecte : l'etat de cycle de vie reflete la realite,
-        # meme si une publication echoue juste apres.
+        # The client is connected: the lifecycle state reflects reality, even if a
+        # publication fails right after.
         self._started = True
 
         self._publish(self._online_topic, _ONLINE)
@@ -276,62 +263,58 @@ class ReadSurfacePublisher:
         )
 
     def stop(self) -> None:
-        """Annonce l'absence puis ferme la connexion (§5).
+        """Announce absence, then close the connection (§5).
 
-        L'annonce explicite n'est PAS redondante avec le testament : le
-        protocole MQTT ne fait pas emettre le testament lors d'une deconnexion
-        propre. Les deux mecanismes couvrent des cas disjoints.
+        The explicit announcement is not redundant with the will: the MQTT protocol does not
+        emit the will on a clean disconnection. The two mechanisms cover disjoint cases.
 
-        `disconnect()` est TOUJOURS tente, meme si l'annonce echoue.
+        `disconnect()` is always attempted, even if the announcement fails.
 
-        Quatre issues, toutes explicites :
+        Four outcomes, all explicit:
 
-        | annonce | deconnexion | ce qui remonte |
+        | announcement | disconnection | what propagates |
         |---|---|---|
-        | OK | OK | rien |
-        | KO | OK | l'erreur de publication, inchangee |
-        | OK | KO | l'erreur de deconnexion, inchangee |
-        | KO | KO | un `ExceptionGroup` portant **les deux**, dans cet ordre |
+        | OK | OK | nothing |
+        | failed | OK | the publication error, unchanged |
+        | OK | failed | the disconnection error, unchanged |
+        | failed | failed | an `ExceptionGroup` carrying **both**, in this order |
 
-        Le dernier cas justifie de ne PAS s'en remettre au `finally` seul : la
-        semantique de Python y ferait masquer l'erreur d'annonce par celle de
-        deconnexion, et une information reelle serait perdue. Les exceptions
-        d'origine sont conservees telles quelles — aucune conversion, aucune
-        taxonomie metier nouvelle, aucune tentative supplementaire.
+        The last case is why `finally` alone is not enough: Python semantics would let the
+        disconnection error mask the announcement error, and real information would be lost.
+        The original exceptions are kept as is: no conversion, no new business taxonomy, no
+        additional attempt.
 
-        Seules les `Exception` sont interceptees, jamais les `BaseException` :
-        `KeyboardInterrupt`, `SystemExit` et `GeneratorExit` expriment un
-        controle de flux, pas un echec d'arret. Elles remontent immediatement et
-        inchangees, sans etre groupees — et sans que la deconnexion soit tentee,
-        car interrompre une interruption pour faire du menage serait la trahir.
+        Only `Exception` is caught, never `BaseException`: `KeyboardInterrupt`, `SystemExit`
+        and `GeneratorExit` express control flow, not a shutdown failure. They propagate
+        immediately and unchanged, without being grouped and without disconnection being
+        attempted: an interruption must not be delayed for cleanup.
 
-        Ce choix DIVERGE volontairement du precedent `engine._publish_terminal`,
-        qui absorbe toute erreur de publication. La situation n'est pas la meme :
-        le moteur protege un verdict deja en cache, qu'une publication ratee ne
-        doit ni perdre ni remonter. Ici il n'y a aucun verdict a proteger, et
-        taire l'echec laisserait croire que le depart a ete annonce.
+        This deliberately diverges from `engine._publish_terminal`, which absorbs any
+        publication error. The situation differs: the engine protects a verdict already in
+        cache, which a failed publication must neither lose nor propagate. Here there is no
+        verdict to protect, and silencing the failure would suggest that the departure was
+        announced.
 
-        Les echeances sont oubliees : elles appartiennent a une session, pas au
-        composant. L'etat de lecture, lui, survit — un `start()` ulterieur le
-        republie sans le reinitialiser.
+        Deadlines are forgotten: they belong to a session, not to the component. The read
+        state survives: a later `start()` republishes it without resetting it.
         """
         if not self._started:
-            raise RuntimeError("stop() appele sans start() prealable")
+            raise RuntimeError("stop() called without a prior start()")
 
         self._started = False
         self._next_due = {}
         self._next_snapshot_due = None
         self._next_heartbeat_due = None
-        # C11 : aucune reprise en attente ne survit a l'arret. Desarmement
-        # EXPLICITE, et non deduit d'une notification de deconnexion : le
-        # transport n'est pas tenu d'en emettre une pour un `disconnect()`
-        # volontaire, et la surete de l'arret ne doit dependre d'aucun rappel.
+        # C11: no pending recovery survives shutdown. Disarmed explicitly rather than
+        # inferred from a disconnection notification: the transport is not required to emit
+        # one for a voluntary `disconnect()`, and shutdown safety must not depend on any
+        # callback.
         self._connection.disarm()
 
         announcement: Exception | None = None
         try:
             self._publish(self._online_topic, _OFFLINE)
-        except Exception as exc:  # large mais non aveugle : conservee, jamais absorbee
+        except Exception as exc:  # broad but not blind: kept, never absorbed
             announcement = exc
 
         try:
@@ -344,16 +327,15 @@ class ReadSurfacePublisher:
         if announcement is not None:
             raise announcement
 
-    # -- echeances -----------------------------------------------------------
+    # -- deadlines -----------------------------------------------------------
 
     def due_at(self) -> float:
-        """Instant monotone de la prochaine echeance, toutes categories confondues.
+        """Monotonic instant of the next deadline, across all categories.
 
-        Ne lit pas l'horloge murale, ne modifie aucun etat, ne publie rien.
-        L'appelant s'en sert pour savoir quand rappeler `run_due()`.
+        Does not read the wall clock, changes no state, publishes nothing. The caller uses it
+        to know when to call `run_due()` again.
 
-        Leve avant `start()` : aucune echeance n'existe tant que la session n'a
-        pas commence.
+        Raises before `start()`: no deadline exists until the session has started.
         """
         self._require_started("due_at()")
         deadlines = list(self._next_due.values())
@@ -362,15 +344,15 @@ class ReadSurfacePublisher:
         if self._next_heartbeat_due is not None:
             deadlines.append(self._next_heartbeat_due)
         if not deadlines:
-            # Inatteignable avec une surface non vide : l'instantane a toujours
-            # une echeance des `start()`.
-            raise RuntimeError("aucune echeance : la surface est vide")
+            # Unreachable once started: the snapshot always has a deadline from `start()`
+            # onwards.
+            raise RuntimeError("no deadline: the surface is empty")
         return min(deadlines)
 
     def due_measurements(self) -> tuple[MeasurementSpec, ...]:
-        """Mesures echues a cet instant, dans l'ordre des specs.
+        """Measurements due at this instant, in specs order.
 
-        Aucun tri alphabetique : §4.2 fixe un ordre, et `run_due` le suit.
+        No alphabetical sorting: §4.2 sets an order, and `run_due` follows it.
         """
         self._require_started("due_measurements()")
         now_mono = self._clock.monotonic()
@@ -381,39 +363,35 @@ class ReadSurfacePublisher:
     # -- cycle ---------------------------------------------------------------
 
     def run_due(self) -> None:
-        """Traite tout ce qui est du a cet instant. Ne boucle jamais.
+        """Process everything due at this instant. Never loops.
 
-        Ordre, fige au debut de l'appel :
+        Order, fixed at the start of the call:
 
-        0. reprise de presence, si une connexion a ete retablie depuis la
-           derniere consommation (C11) — republication de `online`, et rien
-           d'autre : ni echeance touchee, ni etat de lecture modifie ;
-        1. instant monotone captute UNE fois — l'ensemble des taches dues ne
-           change plus pendant l'appel, meme si les lectures prennent du temps ;
-        2. mesures dues, dans l'ordre des specs, lues **sequentiellement** — C6
-           n'accepte qu'une commande par invocation ;
-        3. cloture du cycle, **uniquement** si au moins une mesure etait due ;
-        4. instantane de fin de cycle ;
-        5. instantane periodique, **seulement** s'il n'a pas deja ete publie
-           dans cet appel ;
-        6. battement du, si active ;
-        7. `ExceptionGroup` des erreurs de publication collectees, s'il y en a.
+        0. presence recovery, if a connection has been re-established since the last
+           consumption (C11): `online` is republished and nothing else, with no deadline
+           touched and no read state changed;
+        1. monotonic instant captured **once**: the set of due tasks no longer changes during
+           the call, even if reads take time;
+        2. due measurements, in specs order, read **sequentially** (C6 accepts only one
+           command per invocation);
+        3. cycle completion, **only** if at least one measurement was due;
+        4. end-of-cycle snapshot;
+        5. periodic snapshot, **only** if none has been published in this call;
+        6. due heartbeat, if enabled;
+        7. `ExceptionGroup` of the collected publication errors, if any.
 
-        ERREURS DE PUBLICATION — collectees, jamais absorbees. Une publication
-        qui echoue n'interrompt pas le cycle : les lectures dues restent
-        traitees, l'etat reste fonde sur les LECTURES (§4.6 : « `last_result`
-        porte l'issue de la lecture, jamais celle de la publication MQTT »), et
-        aucune erreur n'est tue. Elles remontent groupees a la fin, dans l'ordre
-        de survenue, exceptions d'origine preservees.
+        Publication errors are collected, never absorbed. A failed publication does not
+        interrupt the cycle: due reads are still processed, the state stays based on reads
+        (§4.6: "`last_result` carries the outcome of the read, never that of the MQTT
+        publication"), and no error is silenced. They propagate as a group at the end, in
+        order of occurrence, with the original exceptions preserved.
 
-        EXCEPTION INATTENDUE DU LECTEUR — remonte telle quelle, immediatement.
-        C6 garantit qu'aucune issue de transport ne leve : une exception signale
-        donc un DEFAUT, que la convertir en `TransportStatus` maquillerait. Le
-        cycle n'est pas cloture, `chain` n'est pas fabrique sur un cycle
-        incomplet, les mesures deja traitees restent projetees et replanifiees,
-        les autres restent dues. Consequence assumee : les erreurs de
-        publication deja collectees sont alors perdues — les grouper avec un
-        defaut le noierait.
+        An unexpected reader exception propagates as is, immediately. C6 guarantees that no
+        transport outcome raises: an exception therefore signals a defect, which converting to
+        a `TransportStatus` would disguise. The cycle is not completed, `chain` is not
+        fabricated from an incomplete cycle, measurements already processed stay projected and
+        rescheduled, and the others stay due. Accepted consequence: publication errors already
+        collected are then lost, since grouping them with a defect would bury it.
         """
         self._require_started("run_due()")
         now_mono = self._clock.monotonic()
@@ -433,25 +411,23 @@ class ReadSurfacePublisher:
         outcomes: dict[str, TransportStatus] = {}
         snapshot_published = False
 
-        # C11 — etape 0 : reprise de presence. Placee ici, elle herite de deux
-        # garanties sans ecrire une ligne d'ordonnancement : la verification de
-        # demarrage l'a precedee, et le runner a deja consulte l'arret avant
-        # d'appeler cette methode. L'arret prime donc toujours sur une reprise.
-        # `_attempt` applique le QoS et la retention contractuels, et une erreur
-        # de publication rejoint le groupe du cycle, comme toutes les autres.
+        # C11, step 0: presence recovery. Placed here, it inherits two guarantees without any
+        # scheduling code: the started check has preceded it, and the runner has already
+        # consulted the stop signal before calling this method. Shutdown therefore always wins
+        # over a recovery. `_attempt` applies the contractual QoS and retention, and a
+        # publication error joins the cycle's group like any other.
         if self._connection.consume_recovery():
             self._attempt(errors, self._online_topic, _ONLINE)
 
-        # MEMOISATION PAR CYCLE — deux mesures peuvent partager une commande
-        # (§4.3 : les deux grandeurs du brulleur viennent de `getBrennerStatus`).
-        # Sans ce cache, chacune couterait une invocation distincte, alors que le
-        # contrat n'en exige qu'une seule pour une meme commande dans un meme
-        # cycle. Le cache est LOCAL au cycle : rien n'est conserve d'un cycle a
-        # l'autre, et la fraicheur de chaque role reste celle de sa periode.
+        # Per-cycle memoisation: two measurements may share a command (§4.3: both burner
+        # quantities come from `getBrennerStatus`). Without this cache each would cost a
+        # separate invocation, whereas the contract requires only one for the same command in
+        # the same cycle. The cache is local to the cycle: nothing is kept from one cycle to
+        # the next, and each role's freshness remains that of its own period.
         readings: dict[str, ReadResult] = {}
 
         for spec in due_specs:
-            # Une exception inattendue du lecteur remonte ici, sans cloture.
+            # An unexpected reader exception propagates from here, without completion.
             memoized = readings.get(spec.read)
             if memoized is None:
                 outcome = self._reader_or_raise().read(spec.read)
@@ -460,8 +436,8 @@ class ReadSurfacePublisher:
                 outcome = memoized
 
             if outcome.status is TransportStatus.OK:
-                # §4.6 : scalaire, PUIS etat, PUIS instantane.
-                assert outcome.value is not None  # invariant durci de ReadResult
+                # §4.6: scalar, then state, then snapshot.
+                assert outcome.value is not None  # enforced invariant of ReadResult
                 self._attempt(
                     errors,
                     self._scalar_topics[spec.role],
@@ -473,20 +449,19 @@ class ReadSurfacePublisher:
                 self._attempt(errors, self._status_topic, self._snapshot_bytes())
                 snapshot_published = True
             else:
-                # §4.4 : rien n'est publie sur un echec, aucune sentinelle.
+                # §4.4: nothing is published on failure, no sentinel.
                 self._state = record_result(
                     self._state, spec.role, outcome.status, self._clock
                 )
 
             outcomes[spec.role] = outcome.status
-            # Sans rattrapage : la prochaine echeance repart de la FIN de la
-            # tentative, jamais de l'echeance theorique manquee.
+            # No catch-up: the next deadline restarts from the end of the attempt, never from
+            # the theoretical deadline that was missed.
             self._next_due[spec.role] = self._clock.monotonic() + spec.period_s
 
         if outcomes:
             self._state = complete_cycle(self._state, outcomes)
-            # Publie meme si toutes les lectures ont echoue : c'est precisement
-            # la que `chain` change.
+            # Published even if every read failed: that is precisely when `chain` changes.
             self._attempt(errors, self._status_topic, self._snapshot_bytes())
             snapshot_published = True
 
@@ -495,10 +470,9 @@ class ReadSurfacePublisher:
             snapshot_published = True
 
         if snapshot_published:
-            # Toute publication TENTEE de l'instantane repousse l'echeance
-            # periodique : §7.4 borne l'intervalle maximal, publier plus souvent
-            # reste conforme, et republier deux fois de suite le meme etat dans
-            # un seul appel n'apporterait rien.
+            # Any attempted snapshot publication pushes back the periodic deadline: §7.4
+            # bounds the maximum interval, publishing more often remains conformant, and
+            # republishing the same state twice in a row within one call would add nothing.
             self._next_snapshot_due = (
                 self._clock.monotonic() + self._config.snapshot_period_s
             )
@@ -518,15 +492,15 @@ class ReadSurfacePublisher:
         if errors:
             raise ExceptionGroup(_CYCLE_FAILED, errors)
 
-    # -- interne -------------------------------------------------------------
+    # -- internals -----------------------------------------------------------
 
     def _require_started(self, what: str) -> None:
         if not self._started:
-            raise RuntimeError(f"{what} appele sans start() prealable")
+            raise RuntimeError(f"{what} called without a prior start()")
 
     def _reader_or_raise(self) -> MeasurementReader:
         if self._reader is None:
-            raise RuntimeError("aucun lecteur injecte : aucune mesure ne peut etre lue")
+            raise RuntimeError("no reader injected: no measurement can be read")
         return self._reader
 
     def _attempt(
@@ -538,21 +512,20 @@ class ReadSurfacePublisher:
         qos: int = _QOS,
         retain: bool = _RETAIN,
     ) -> None:
-        """Publie et COLLECTE une erreur ordinaire, sans jamais l'absorber."""
+        """Publish and collect an ordinary error, never absorbing it."""
         try:
             self._publish(topic, payload, qos=qos, retain=retain)
-        except Exception as exc:  # large mais non aveugle : conservee, regroupee
+        except Exception as exc:  # broad but not blind: kept and grouped
             errors.append(exc)
 
     def _publish(
         self, topic: str, payload: bytes, *, qos: int = _QOS, retain: bool = _RETAIN
     ) -> None:
-        """Publie, sans jamais attendre de confirmation.
+        """Publish, never waiting for confirmation.
 
-        Le `PublishHandle` est DELIBEREMENT ignore : §4.6 pose que les
-        publications ne sont pas transactionnelles, et l'adaptateur reel
-        n'attend jamais de PUBACK. Pretendre confirmer une livraison serait
-        promettre une garantie que la frontiere ne fournit pas.
+        The `PublishHandle` is deliberately ignored: §4.6 states that publications are not
+        transactional, and the real adapter never waits for a PUBACK. Claiming to confirm
+        delivery would promise a guarantee the boundary does not provide.
         """
         self._mqtt.publish(topic, payload, qos=qos, retain=retain)
 
@@ -560,10 +533,10 @@ class ReadSurfacePublisher:
         return snapshot_to_json(build_snapshot(self._state, self._specs, self._clock))
 
     def _heartbeat_bytes(self) -> bytes:
-        """§9 : `{"ts":"…"}` compact, RFC 3339 UTC, aucun champ supplementaire.
+        """§9: compact `{"ts":"…"}`, RFC 3339 UTC, no additional field.
 
-        Le battement n'atteste QUE de l'activite du processus. Aucune sante de
-        la chaudiere, ni de la chaine de lecture, ne doit en etre deduite.
+        The heartbeat only attests to process activity. Nothing about the health of the boiler
+        or of the read chain may be inferred from it.
         """
         return json.dumps(
             {"ts": self._now_iso()},
@@ -573,10 +546,10 @@ class ReadSurfacePublisher:
         ).encode("utf-8")
 
     def _now_iso(self) -> str:
-        """Instant mural en RFC 3339 UTC, meme forme que l'instantane (§6.4)."""
+        """Wall-clock instant in RFC 3339 UTC, same form as the snapshot (§6.4)."""
         moment = self._clock.now()
         if not isinstance(moment, datetime):
-            raise ValueError(f"instant attendu, recu {type(moment).__name__}")
+            raise ValueError(f"expected an instant, got {type(moment).__name__}")
         if moment.tzinfo is None or moment.tzinfo.utcoffset(moment) is None:
-            raise ValueError("un instant sans fuseau horaire ne peut pas etre publie")
+            raise ValueError("an instant without a time zone cannot be published")
         return moment.astimezone(timezone.utc).strftime(_TS_FORMAT)

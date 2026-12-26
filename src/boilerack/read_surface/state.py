@@ -1,32 +1,30 @@
-"""Etat durable de la surface de lecture et cloture de cycle.
+"""Durable state of the read surface and cycle completion.
 
-Implemente le modele de mesure §6.5, la politique de fraicheur §7.3 et l'etat
-synthetique de chaine §8.2 du contrat `c7-mqtt-read-contract.md`.
+Implements the §6.5 measurement model, the §7.3 freshness policy and the §8.2
+summary chain status of the `c7-mqtt-read-contract.md` contract.
 
-AUCUNE VALEUR SCALAIRE N'EST CONSERVEE
-    Ce n'est pas un oubli. L'instantane §6.2 ne porte aucune valeur ; aucune
-    clause n'exige de rediffuser un scalaire sans nouvelle lecture ; §7.4 ne
-    prescrit la republication que de l'instantane ; le contrat ne traite pas la
-    reconnexion et range la politique de retention du broker parmi les
-    inconnues (§15.5). Un champ de valeur n'aurait donc aucun consommateur, et
-    inviterait la republication silencieuse d'une valeur perimee que §12
-    interdit de presenter comme fraiche.
+No scalar value is retained
+    This is deliberate. The §6.2 snapshot carries no value; no clause requires
+    re-broadcasting a scalar without a new read; §7.4 prescribes republication of the
+    snapshot only; the contract does not address reconnection and lists the broker's
+    retention policy among the unknowns (§15.5). A value field would therefore have no
+    consumer, and would invite silent republication of a stale value, which §12
+    forbids presenting as fresh.
 
-    La valeur d'une lecture reussie appartient a la PORTEE DU CYCLE de son
-    producteur : elle va du `ReadResult` au payload scalaire sans transiter par
-    l'etat. L'etat est une PROJECTION DES ISSUES, pas un conduit de valeurs.
+    The value of a successful read belongs to the cycle scope of its producer: it goes
+    from the `ReadResult` to the scalar payload without passing through the state. The
+    state is a projection of outcomes, not a conduit for values.
 
-DEUX FONCTIONS, PAS UNE
-    §4.6 impose, apres une lecture reussie, l'ordre : publier le scalaire, puis
-    mettre a jour l'etat DE LA MESURE, puis publier l'instantane. Un unique
-    appel en fin de cycle rendrait cette sequence par mesure impossible.
-    `record_result` applique donc la transition d'une mesure — succes comme
-    echec, §7.3 exigeant la mise a jour de `last_result` sur echec — et
-    `complete_cycle` ne derive que `chain`, §8.2 la definissant sur le dernier
-    cycle TERMINE.
+Two functions, not one
+    After a successful read, §4.6 requires this order: publish the scalar, then update
+    the state of that measurement, then publish the snapshot. A single call at the end
+    of the cycle would make this per-measurement sequence impossible. `record_result`
+    therefore applies the transition of one measurement (success or failure, since §7.3
+    requires `last_result` to be updated on failure), and `complete_cycle` only derives
+    `chain`, which §8.2 defines on the last completed cycle.
 
-Module PUR : aucune lecture, aucun MQTT, aucune publication. L'horloge est
-injectee ; aucune horloge systeme n'est lue ici.
+Pure module: no read, no MQTT, no publication. The clock is injected; no system
+clock is read here.
 """
 
 from __future__ import annotations
@@ -52,16 +50,16 @@ __all__ = [
 
 
 class ChainStatus(str, Enum):
-    """Etat synthetique de la chaine de lecture (§8.2). Trois etats, pas davantage."""
+    """Summary status of the read chain (§8.2). Three statuses, no more."""
 
     OK = "ok"
     DEGRADED = "degraded"
     UNAVAILABLE = "unavailable"
 
 
-#: Ordre de severite contractuel de `chain.cause` (§8.2), du plus grave au moins
-#: grave. Place en tete ce qui affecte toute la chaine, en queue ce qui n'affecte
-#: qu'une commande. Interne : aucune API externe n'en a besoin.
+#: Contractual severity order of `chain.cause` (§8.2), from most to least severe.
+#: What affects the whole chain comes first, what affects a single command comes
+#: last. Internal: no external API needs it.
 _SEVERITY: Final[tuple[TransportStatus, ...]] = (
     TransportStatus.DAEMON_UNREACHABLE,
     TransportStatus.TRANSPORT_ERROR,
@@ -74,51 +72,50 @@ _SEVERITY: Final[tuple[TransportStatus, ...]] = (
 def _check_status(status: object, field_name: str) -> TransportStatus:
     if not isinstance(status, TransportStatus):
         raise ValueError(
-            f"{field_name} doit etre un TransportStatus, recu {type(status).__name__}"
+            f"{field_name} must be a TransportStatus, got {type(status).__name__}"
         )
     return status
 
 
 def _check_aware_utc(moment: datetime, field_name: str) -> datetime:
-    """Refuse un `datetime` naif et normalise vers UTC.
+    """Reject a naive `datetime` and normalise to UTC.
 
-    §6.4 exige un instant UTC. Un `datetime` naif serait publie avec un suffixe
-    `Z` mensonger : il est refuse, jamais devine.
+    §6.4 requires a UTC instant. A naive `datetime` would be published with a false
+    `Z` suffix: it is rejected, never guessed.
     """
     if not isinstance(moment, datetime):
         raise ValueError(
-            f"{field_name} doit etre un datetime, recu {type(moment).__name__}"
+            f"{field_name} must be a datetime, got {type(moment).__name__}"
         )
     if moment.tzinfo is None or moment.tzinfo.utcoffset(moment) is None:
-        raise ValueError(f"{field_name} doit porter un fuseau horaire explicite")
+        raise ValueError(f"{field_name} must carry an explicit time zone")
     return moment.astimezone(timezone.utc)
 
 
 def _check_finite(value: float, field_name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(
-            f"{field_name} doit etre numerique, recu {type(value).__name__}"
+            f"{field_name} must be numeric, got {type(value).__name__}"
         )
     if not math.isfinite(value):
-        raise ValueError(f"{field_name} doit etre fini : {value!r}")
+        raise ValueError(f"{field_name} must be finite: {value!r}")
     return float(value)
 
 
 @dataclass(frozen=True)
 class MeasurementState:
-    """Etat durable d'une mesure. Trois champs, et rien d'autre.
+    """Durable state of one measurement. Three fields and nothing else.
 
-    - `last_success_wall` : instant mural du dernier succes, UTC, publie tel
-      quel dans `last_success` (§6.5) ;
-    - `last_success_monotonic` : instant monotone du MEME succes. **Jamais
-      publie** — §6.4 : « Une horloge monotone **MUST NOT** etre exposee ». Il
-      ne sert qu'a calculer `age_s`, qui devient ainsi insensible a un reglage
-      de l'horloge systeme ;
-    - `last_result` : issue de la DERNIERE TENTATIVE (§6.5), succes ou echec.
+    - `last_success_wall`: wall-clock instant of the last success, in UTC, published
+      as is in `last_success` (§6.5);
+    - `last_success_monotonic`: monotonic instant of the same success. **Never
+      published**. §6.4: "A monotonic clock **MUST NOT** be exposed." It only serves to
+      compute `age_s`, which is thus insensitive to system clock adjustments;
+    - `last_result`: outcome of the last attempt (§6.5), success or failure.
 
-    `has_value` est DERIVE, jamais stocke : l'etat incoherent
-    `has_value=True / last_success=None` est ainsi structurellement impossible,
-    ce qu'exige l'equivalence posee en §6.5.
+    `has_value` is derived, never stored: the inconsistent state
+    `has_value=True / last_success=None` is therefore structurally impossible, as the
+    equivalence stated in §6.5 requires.
     """
 
     last_success_wall: datetime | None = None
@@ -129,8 +126,8 @@ class MeasurementState:
         wall, mono = self.last_success_wall, self.last_success_monotonic
         if (wall is None) != (mono is None):
             raise ValueError(
-                "les deux estampilles de succes doivent etre posees ensemble "
-                "ou nulles ensemble"
+                "the two success timestamps must be set together "
+                "or null together"
             )
         if wall is not None:
             object.__setattr__(
@@ -147,17 +144,17 @@ class MeasurementState:
 
     @property
     def has_value(self) -> bool:
-        """§6.5 : `has_value` vrai equivaut a `last_success` non nul."""
+        """§6.5: `has_value` true is equivalent to `last_success` not null."""
         return self.last_success_wall is not None
 
 
 @dataclass(frozen=True)
 class ReadSurfaceState:
-    """Etat durable de l'ensemble de la surface de lecture.
+    """Durable state of the whole read surface.
 
-    `measurements` est remplace a la construction par une vue en lecture seule
-    sur une COPIE privee : un `dict` place dans une dataclass gelee resterait
-    mutable de l'exterieur, ce qui viderait `frozen=True` de son sens.
+    At construction, `measurements` is replaced by a read-only view over a private
+    copy: a `dict` placed in a frozen dataclass would remain mutable from outside,
+    defeating the purpose of `frozen=True`.
     """
 
     measurements: Mapping[str, MeasurementState]
@@ -169,27 +166,27 @@ class ReadSurfaceState:
         private = dict(self.measurements)
         for role, condition in private.items():
             if not isinstance(role, str) or role == "":
-                raise ValueError(f"role invalide dans l'etat : {role!r}")
+                raise ValueError(f"invalid role in the state: {role!r}")
             if not isinstance(condition, MeasurementState):
-                raise ValueError(f"[{role}] etat attendu de type MeasurementState")
+                raise ValueError(f"[{role}] expected a state of type MeasurementState")
         object.__setattr__(self, "measurements", MappingProxyType(private))
 
         if not isinstance(self.chain_status, ChainStatus):
-            raise ValueError(f"chain_status invalide : {self.chain_status!r}")
+            raise ValueError(f"invalid chain_status: {self.chain_status!r}")
         if self.chain_cause is not None:
             _check_status(self.chain_cause, "chain_cause")
         if self.chain_status is ChainStatus.OK and self.chain_cause is not None:
-            # §8.2 : « `chain.cause` : `null` si `status` vaut `ok` ».
-            raise ValueError("chain_cause doit etre nulle quand chain_status vaut ok")
+            # §8.2: "`chain.cause`: `null` if `status` is `ok`."
+            raise ValueError("chain_cause must be null when chain_status is ok")
 
     @classmethod
     def initial(cls, specs: Sequence[MeasurementSpec]) -> "ReadSurfaceState":
-        """Etat de demarrage : aucune tentative, aucun cycle termine.
+        """Startup state: no attempt, no completed cycle.
 
-        §7.3 : avant la premiere lecture, chaque mesure porte `has_value: false`,
-        `fresh: false`, `last_result: null`. §8.2 : avant le premier cycle
-        termine, la chaine porte `unavailable` et une cause nulle — « l'absence
-        de resultat n'est pas un echec ».
+        §7.3: before the first read, each measurement carries `has_value: false`,
+        `fresh: false`, `last_result: null`. §8.2: before the first completed cycle, the
+        chain carries `unavailable` and a null cause: "the absence of a result is not a
+        failure".
         """
         return cls(measurements={spec.role: MeasurementState() for spec in specs})
 
@@ -212,23 +209,22 @@ def record_result(
     status: TransportStatus,
     clock: Clock,
 ) -> ReadSurfaceState:
-    """Applique la transition d'UNE mesure et rend un nouvel etat.
+    """Apply the transition of one measurement and return a new state.
 
-    Ne recoit aucune valeur scalaire : la transition ne depend que de l'issue.
+    Receives no scalar value: the transition depends only on the outcome.
 
-    - `OK` : les deux estampilles sont posees sur le MEME evenement logique —
-      un seul appel a `now()` et un seul a `monotonic()` — et `last_result`
-      devient `OK` ;
-    - tout statut non-`OK` : les estampilles de succes restent INCHANGEES et
-      seul `last_result` est mis a jour. §7.3 : « Echec isole → aucune
-      publication scalaire ; `last_result` mis a jour ; `fresh` reste vrai tant
-      que `age_s ≤ fresh_max` ». Un echec ne perime pas une valeur.
+    - `OK`: both timestamps are set on the same logical event (a single call to `now()`
+      and a single call to `monotonic()`) and `last_result` becomes `OK`;
+    - any non-`OK` status: the success timestamps stay unchanged and only `last_result`
+      is updated. §7.3: "Isolated failure → no scalar publication; `last_result`
+      updated; `fresh` stays true as long as `age_s ≤ fresh_max`." A failure does not
+      make a value stale.
 
-    Toute autre mesure reste inchangee. `chain` n'est pas touche : il se derive
-    a la cloture du cycle (§8.2).
+    Every other measurement stays unchanged. `chain` is not touched: it is derived when
+    the cycle completes (§8.2).
     """
     if role not in state.measurements:
-        raise ValueError(f"role inconnu de l'etat : {role!r}")
+        raise ValueError(f"role unknown to the state: {role!r}")
     _check_status(status, "status")
 
     current_step = state.measurements[role]
@@ -248,12 +244,12 @@ def record_result(
         current_step.last_success_monotonic is not None
         and mono < current_step.last_success_monotonic
     ):
-        # Borner a zero publierait la fraicheur MAXIMALE pour une horloge
-        # cassee : le pire mensonge possible. On refuse plutot que de corriger.
-        # Le controle est LOCAL a la mesure : aucune coherence globale d'horloge
-        # entre mesures differentes n'est supposee.
+        # Clamping to zero would publish maximum freshness for a broken clock, the
+        # worst possible lie. Reject rather than correct. The check is local to the
+        # measurement: no global clock consistency between different measurements is
+        # assumed.
         raise ValueError(
-            f"[{role}] l'horloge monotone recule : {mono!r} < "
+            f"[{role}] the monotonic clock went backwards: {mono!r} < "
             f"{current_step.last_success_monotonic!r}"
         )
 
@@ -271,44 +267,44 @@ def complete_cycle(
     state: ReadSurfaceState,
     results: Mapping[str, TransportStatus],
 ) -> ReadSurfaceState:
-    """Clot un cycle et derive `chain` (§8.2). Ne touche a aucune mesure.
+    """Complete a cycle and derive `chain` (§8.2). Touches no measurement.
 
-    Ne lit aucune horloge : la cloture est une pure derivation.
+    Reads no clock: completion is a pure derivation.
 
-    `results` decrit les tentatives DU CYCLE. Chaque statut doit correspondre au
-    `last_result` courant de sa mesure — ce controle transforme la redondance
-    apparente avec `record_result` en verification de coherence.
+    `results` describes the attempts of the cycle. Each status must match the current
+    `last_result` of its measurement: this check turns the apparent redundancy with
+    `record_result` into a consistency check.
 
-    LIMITE ASSUMEE — les doublons ne sont PAS detectables ici. Un `Mapping`
-    litteral a deja ecrase toute clef repetee avant l'appel : `complete_cycle`
-    ne peut pas savoir qu'un role a ete tente deux fois. La garantie « un role
-    au plus une fois par cycle » appartient au futur collecteur C7-C3, ou
-    exigerait une API sequentielle distincte. Elle n'est pas revendiquee ici.
+    Accepted limit: duplicates cannot be detected here. A `Mapping` literal has already
+    overwritten any repeated key before the call, so `complete_cycle` cannot know that a
+    role was attempted twice. The guarantee "a role at most once per cycle" belongs to
+    the caller that collects the results, or would require a separate sequential API. It
+    is not claimed here.
 
-    Un ensemble VIDE est refuse. §8.2 definit un cycle comme la tentative de
-    lecture « des mesures dues a cet instant » ; un ensemble vide satisferait
-    vacuement « termine » et basculerait `chain` en `unavailable` — regression
-    manifeste. Le refus oblige l'appelant a ne pas cloturer quand rien n'est du.
+    An empty set is rejected. §8.2 defines a cycle as the attempt to read "the
+    measurements due at that instant"; an empty set would vacuously satisfy "completed"
+    and flip `chain` to `unavailable`, a clear regression. The rejection forces the
+    caller not to complete a cycle when nothing is due.
     """
     if not isinstance(results, Mapping):
         raise ValueError(
-            f"results doit etre un Mapping, recu {type(results).__name__}"
+            f"results must be a Mapping, got {type(results).__name__}"
         )
     if len(results) == 0:
         raise ValueError(
-            "un cycle vide n'est pas un cycle : aucune mesure n'a ete tentee"
+            "an empty cycle is not a cycle: no measurement was attempted"
         )
 
     for role, status in results.items():
         if role not in state.measurements:
-            raise ValueError(f"role inconnu de l'etat : {role!r}")
+            raise ValueError(f"role unknown to the state: {role!r}")
         _check_status(status, f"results[{role!r}]")
         current_step = state.measurements[role].last_result
         if current_step is not status:
             raise ValueError(
-                f"[{role}] incoherence : le cycle annonce {status.value!r} "
-                f"alors que last_result vaut {current_step.value if current_step else None!r} "
-                "— record_result n'a pas ete appele pour cette tentative"
+                f"[{role}] inconsistency: the cycle reports {status.value!r} "
+                f"but last_result is {current_step.value if current_step else None!r}; "
+                "record_result was not called for this attempt"
             )
 
     failures = [s for s in results.values() if s is not TransportStatus.OK]
@@ -332,10 +328,10 @@ def complete_cycle(
 
 
 def _most_severe(failures: Sequence[TransportStatus]) -> TransportStatus:
-    """Statut non-`OK` le plus severe du cycle, selon l'ordre §8.2."""
+    """Most severe non-`OK` status of the cycle, in §8.2 order."""
     for candidate_value in _SEVERITY:
         if candidate_value in failures:
             return candidate_value
-    # Inatteignable : `_SEVERITY` couvre les cinq valeurs non-`OK` de
-    # `TransportStatus`. Un test le verifie sur l'enumeration reelle.
-    raise ValueError(f"statut d'echec hors de l'ordre de severite : {failures!r}")
+    # Unreachable: `_SEVERITY` covers the five non-`OK` values of `TransportStatus`.
+    # A test checks this against the actual enumeration.
+    raise ValueError(f"failure status outside the severity order: {failures!r}")

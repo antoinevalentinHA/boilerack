@@ -64,14 +64,14 @@ def test_normalisation_idempotente() -> None:
 
 
 def test_chaine_vide_rejetee() -> None:
-    with pytest.raises(InvalidMqttTopic, match="espace de noms"):
+    with pytest.raises(InvalidMqttTopic, match="namespace is required"):
         normalize_prefix("")
 
 
 @pytest.mark.parametrize("entry", ["/", "//", "////"])
 def test_prefixe_uniquement_compose_de_barres_rejete(entry: str) -> None:
     """Le prefixe EFFECTIF serait vide : meme refus que la chaine vide."""
-    with pytest.raises(InvalidMqttTopic, match="espace de noms"):
+    with pytest.raises(InvalidMqttTopic, match="namespace is required"):
         normalize_prefix(entry)
 
 
@@ -79,7 +79,7 @@ def test_prefixe_uniquement_compose_de_barres_rejete(entry: str) -> None:
     "entry", ["boiler+", "+", "maison/+/boiler", "boiler#", "#", "maison/#"]
 )
 def test_jokers_mqtt_rejetes(entry: str) -> None:
-    with pytest.raises(InvalidMqttTopic, match="joker"):
+    with pytest.raises(InvalidMqttTopic, match="wildcard"):
         normalize_prefix(entry)
 
 
@@ -97,7 +97,7 @@ def test_jokers_mqtt_rejetes(entry: str) -> None:
     ],
 )
 def test_caracteres_de_controle_rejetes(entry: str) -> None:
-    with pytest.raises(InvalidMqttTopic, match="caractere de controle"):
+    with pytest.raises(InvalidMqttTopic, match="control character"):
         normalize_prefix(entry)
 
 
@@ -120,7 +120,7 @@ def test_dollar_hors_tete_accepte() -> None:
 
 @pytest.mark.parametrize("entry", [None, 42, 3.5, b"boiler", ["boiler"], True])
 def test_entree_non_textuelle_rejetee(entry: object) -> None:
-    with pytest.raises(InvalidMqttTopic, match="doit etre une chaine"):
+    with pytest.raises(InvalidMqttTopic, match="must be a string"):
         normalize_prefix(entry)  # type: ignore[arg-type]
 
 
@@ -180,15 +180,15 @@ def test_suffixes_syntaxiquement_valides(suffixe: str) -> None:
 @pytest.mark.parametrize(
     ("suffixe", "why"),
     [
-        ("", "vide"),
-        ("/bridge/online", "bordure"),
-        ("bridge/online/", "bordure"),
-        ("/bridge/online/", "bordure"),
-        ("bridge//online", "consecutives"),
-        ("bridge/+/online", "joker"),
-        ("bridge/#", "joker"),
-        ("bridge/on\x00line", "caractere de controle"),
-        ("bridge/on\x1fline", "caractere de controle"),
+        ("", "must not be empty"),
+        ("/bridge/online", "leading or trailing slash"),
+        ("bridge/online/", "leading or trailing slash"),
+        ("/bridge/online/", "leading or trailing slash"),
+        ("bridge//online", "consecutive"),
+        ("bridge/+/online", "wildcard"),
+        ("bridge/#", "wildcard"),
+        ("bridge/on\x00line", "control character"),
+        ("bridge/on\x1fline", "control character"),
     ],
 )
 def test_suffixes_syntaxiquement_invalides(suffixe: str, why: str) -> None:
@@ -198,7 +198,7 @@ def test_suffixes_syntaxiquement_invalides(suffixe: str, why: str) -> None:
 
 @pytest.mark.parametrize("suffixe", [None, 7, b"bridge/online"])
 def test_suffixe_non_textuel_rejete(suffixe: object) -> None:
-    with pytest.raises(InvalidMqttTopic, match="doit etre une chaine"):
+    with pytest.raises(InvalidMqttTopic, match="must be a string"):
         build_topic("boiler", suffixe)  # type: ignore[arg-type]
 
 

@@ -72,5 +72,5 @@ def test_cle_de_role_coherente() -> None:
         min=0.0, max=1.0, step=0.1, confirm_tolerance=0.0,
         idempotent=True, bounds_source="src",
     )
-    with pytest.raises(ProfileError, match="cle de role"):
+    with pytest.raises(ProfileError, match="role key"):
         Profile(name="p", commands={"b": spec})

@@ -91,7 +91,7 @@ def test_exception_pendant_write_journalisee_potentiellement_emise(caplog) -> No
     with caplog.at_level(logging.WARNING, logger="boilerack.core.engine"):
         verdict = core.process_next()
     assert verdict.status is AckStatus.APPLIED  # verdict inchange
-    assert any("A PARTIR de l'invocation" in r.message for r in caplog.records)
+    assert any("from write invocation onwards" in r.message for r in caplog.records)
 
 
 def test_lecture_de_confirmation_en_echec_journalisee(caplog) -> None:
@@ -104,7 +104,7 @@ def test_lecture_de_confirmation_en_echec_journalisee(caplog) -> None:
     with caplog.at_level(logging.WARNING, logger="boilerack.core.engine"):
         verdict = core.process_next()
     assert verdict.status is AckStatus.TIMEOUT  # verdict inchange
-    assert any("confirmation en echec" in r.message for r in caplog.records)
+    assert any("confirmation read failed" in r.message for r in caplog.records)
 
 
 def test_publication_terminale_en_echec_journalisee(caplog) -> None:
@@ -119,4 +119,4 @@ def test_publication_terminale_en_echec_journalisee(caplog) -> None:
         verdict = core.process_next()
     assert verdict.status is AckStatus.APPLIED  # verdict conserve
     assert core.terminal_cache_size == 1
-    assert any("publication terminale" in r.message for r in caplog.records)
+    assert any("terminal publication failed" in r.message for r in caplog.records)

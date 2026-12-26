@@ -1,21 +1,21 @@
-"""Configuration de la surface MQTT de lecture.
+"""Configuration of the MQTT read surface.
 
-Implemente §3.1 et §3.3 du contrat `c7-mqtt-read-contract.md` — un parametre
-`mqtt_prefix`, de defaut contractuel `boiler`, normalise et valide **a la
-construction de la configuration**, avant toute connexion — ainsi que les
-cadences de §7.4 (instantane) et §9 (battement).
+Implements §3.1 and §3.3 of the `c7-mqtt-read-contract.md` contract (an
+`mqtt_prefix` parameter, contractual default `boiler`, normalised and validated
+**when the configuration is constructed**, before any connection) as well as the
+cadences of §7.4 (snapshot) and §9 (heartbeat).
 
-AUTORITE UNIQUE DU PREFIXE
-    `boilerack.adapters.config.MqttConfig` n'est ni modifie ni reutilise. Il
-    porte la connexion au broker et les topics de la surface TRANSACTIONNELLE
-    (`command_topic`, `ack_topic_prefix`) ; y loger le prefixe de lecture
-    creerait une seconde autorite et rouvrirait la dette de convergence des
-    namespaces enregistree en §14, que ce lot n'a pas a arbitrer.
+Single authority for the prefix
+    `boilerack.adapters.config.MqttConfig` is neither modified nor reused. It
+    carries the broker connection and the topics of the transactional surface
+    (`command_topic`, `ack_topic_prefix`); putting the read prefix there would
+    create a second authority and reopen the namespace convergence debt recorded
+    in §14, which is not for this lot to settle.
 
-AUCUN TOPIC COMPLET N'EST STOCKE : tout topic se derive du prefixe et d'un
-suffixe contractuel, via `build_topic` (§3.2).
+No complete topic is stored: every topic is derived from the prefix and a
+contractual suffix through `build_topic` (§3.2).
 
-Module PUR : aucune horloge, aucun reseau, aucun processus, aucun etat.
+Pure module: no clock, no network, no process, no state.
 """
 
 from __future__ import annotations
@@ -26,48 +26,47 @@ from boilerack.read_surface.topics import normalize_prefix
 
 __all__ = ["ReadSurfaceConfig"]
 
-#: Defaut contractuel du prefixe (§3.1), retenu pour preserver la
-#: compatibilite avec le consommateur historique.
+#: Contractual default for the prefix (§3.1), chosen to stay compatible with the
+#: legacy consumer.
 _DEFAULT_PREFIX = "boiler"
 
-#: §7.4 : la periode de republication de l'instantane **SHOULD** valoir la plus
-#: petite periode cible de la surface — 30 s pour les trois temperatures (§4.2).
+#: §7.4: the snapshot republication period **SHOULD** equal the smallest target
+#: period of the surface, i.e. 30 s for the three temperatures (§4.2).
 _DEFAULT_SNAPSHOT_PERIOD_S = 30
 
-#: §9 : cadence historique configuree du battement. Le contrat ne fixe AUCUNE
-#: cadence normative pour lui ; 30 s reprend simplement l'existant.
+#: §9: configured cadence of the legacy heartbeat. The contract sets no normative
+#: cadence for it; 30 s simply carries over the existing value.
 _DEFAULT_HEARTBEAT_PERIOD_S = 30
 
 
 def _check_period(value: int, field_label: str) -> int:
-    """Entier strictement positif. Le booleen est ecarte explicitement."""
+    """Require a strictly positive integer. Booleans are rejected explicitly."""
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{field_label} doit etre un entier : {value!r}")
+        raise ValueError(f"{field_label} must be an integer: {value!r}")
     if value <= 0:
-        raise ValueError(f"{field_label} doit etre strictement positif : {value!r}")
+        raise ValueError(f"{field_label} must be strictly positive: {value!r}")
     return value
 
 
 @dataclass(frozen=True)
 class ReadSurfaceConfig:
-    """Configuration de la surface de lecture.
+    """Configuration of the read surface.
 
-    `prefix` est NORMALISE a la construction et seule la forme normalisee est
-    conservee : §3.3 exige que « le rejet **MUST** survenir a la construction
-    de la configuration, avant toute connexion ». Une entree invalide leve donc
-    `InvalidMqttTopic` ici, jamais plus tard.
+    `prefix` is normalised at construction and only the normalised form is kept:
+    §3.3 requires that "the rejection **MUST** occur when the configuration is
+    constructed, before any connection". Invalid input therefore raises
+    `InvalidMqttTopic` here, never later.
 
-    `snapshot_period_s` : periode de republication de l'instantane (§7.4).
-    Sa borne haute — « **MUST** etre inferieure ou egale au plus petit
-    `fresh_max` de la surface » — depend des mesures REELLEMENT injectees au
-    publieur, que cette configuration ne connait pas. Elle est donc verifiee
-    dans `ReadSurfacePublisher.__init__`, ou les deux sont disponibles ; ici on
-    ne controle que ce qui est independant des specs.
+    `snapshot_period_s`: snapshot republication period (§7.4). Its upper bound
+    ("**MUST** be less than or equal to the smallest `fresh_max` of the surface")
+    depends on the measurements actually injected into the publisher, which this
+    configuration does not know. It is therefore checked in
+    `ReadSurfacePublisher.__init__`, where both are available; only what is
+    independent of the specs is checked here.
 
-    `heartbeat_period_s` : cadence du battement (§9), ou `None` pour le
-    desactiver — §9 : « Un producteur **MAY** l'omettre s'il documente la
-    rupture ». Le contrat ne fixe aucune cadence normative ; le defaut reprend
-    la cadence historique.
+    `heartbeat_period_s`: heartbeat cadence (§9), or `None` to disable it. §9: "A
+    producer **MAY** omit it if it documents the break." The contract sets no
+    normative cadence; the default carries over the legacy one.
     """
 
     prefix: str = _DEFAULT_PREFIX
@@ -75,9 +74,9 @@ class ReadSurfaceConfig:
     heartbeat_period_s: int | None = _DEFAULT_HEARTBEAT_PERIOD_S
 
     def __post_init__(self) -> None:
-        # `normalize_prefix` refuse deja une entree non textuelle, la chaine
-        # vide, les jokers, les caracteres de controle et un prefixe commencant
-        # par `$`. On ne duplique pas ces controles.
+        # `normalize_prefix` already rejects non-text input, the empty string,
+        # wildcards, control characters and a prefix starting with `$`. Those
+        # checks are not duplicated here.
         object.__setattr__(self, "prefix", normalize_prefix(self.prefix))
         _check_period(self.snapshot_period_s, "snapshot_period_s")
         if self.heartbeat_period_s is not None:
@@ -85,5 +84,5 @@ class ReadSurfaceConfig:
 
     @property
     def heartbeat_enabled(self) -> bool:
-        """Vrai si le battement doit etre publie."""
+        """True if the heartbeat must be published."""
         return self.heartbeat_period_s is not None

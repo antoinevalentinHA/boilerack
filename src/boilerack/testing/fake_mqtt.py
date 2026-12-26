@@ -1,29 +1,29 @@
-"""Double du transport MQTT.
+"""Test double of the MQTT transport.
 
-Implemente la frontiere `boilerack.transport.mqtt.MqttClient` en memoire, sans
-Paho, sans broker et sans reseau. Il enregistre fidelement ce qui a ete demande
-et permet au test de piloter les issues.
+Implements the `boilerack.transport.mqtt.MqttClient` boundary in memory, without
+Paho, broker or network. It faithfully records what was requested and lets the
+test drive the outcomes.
 
-Enregistre, dans l'ordre :
+Records, in order:
 
-- les publications (topic, payload brut, QoS, retain), avec leur etat
-  demandee / confirmee / echouee ;
-- les souscriptions demandees ;
-- les evenements de connexion et de deconnexion ;
-- le testament pose lors du dernier `connect()` (`connected_will`).
+- publications (topic, raw payload, QoS, retain), with their requested /
+  confirmed / failed state;
+- requested subscriptions;
+- connection and disconnection events;
+- the will set by the last `connect()` (`connected_will`).
 
-Pilotage par le test :
+Driven by the test:
 
-- `program_publish_failure()` fait echouer les prochaines publications ;
-- `confirm_pending()` confirme les publications demandees encore en attente ;
-- `deliver()` injecte un message entrant (avec drapeau `dup` eventuel) ;
-- `fire_connected()` / `fire_disconnected()` declenchent une transition du
-  cycle de connexion (C11).
+- `program_publish_failure()` makes the next publications fail;
+- `confirm_pending()` confirms requested publications that are still pending;
+- `deliver()` injects an incoming message (with an optional `dup` flag);
+- `fire_connected()` / `fire_disconnected()` trigger a transition of the
+  connection cycle (C11).
 
-Ce double ne SIMULE PAS Paho : il expose la meme semantique de capacite — un
-booleen d'etat resultant — et rien de son mecanisme. Aucune transition n'est
-declenchee automatiquement par `connect()` ou `disconnect()` : c'est le test qui
-les choisit, faute de quoi les scenarios deviendraient ambigus.
+This double does not simulate Paho: it exposes the same capability semantics (a
+boolean resulting state) and nothing of its mechanism. No transition is triggered
+automatically by `connect()` or `disconnect()`: the test chooses them, otherwise
+scenarios would become ambiguous.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ from boilerack.transport.mqtt import (
 
 
 class FakeMqttClient:
-    """Client MQTT factice conforme au protocole `MqttClient`."""
+    """Fake MQTT client conforming to the `MqttClient` protocol."""
 
     def __init__(self) -> None:
         self._connected = False
@@ -55,17 +55,17 @@ class FakeMqttClient:
         self._on_connection: Callable[[bool], None] | None = None
 
     # ------------------------------------------------------------------
-    # Protocole MqttClient
+    # MqttClient protocol
     # ------------------------------------------------------------------
 
     def connect(self, will: MqttWill | None = None) -> None:
-        """Enregistre le testament de la connexion courante.
+        """Record the will of the current connection.
 
-        `will=None` EFFACE un testament precedemment enregistre : c'est la
-        semantique de la frontiere, « aucun testament pour cette connexion ».
+        `will=None` clears a previously recorded will: these are the semantics
+        of the boundary, "no will for this connection".
 
-        Aucune emission automatique n'est simulee : un double de connexion
-        n'invente pas une deconnexion brutale que le test n'a pas demandee.
+        No automatic emission is simulated: a connection double does not invent
+        an abrupt disconnection that the test did not ask for.
         """
         self._connected = True
         self._connected_will = will
@@ -77,14 +77,14 @@ class FakeMqttClient:
 
     def subscribe(self, topic: str, qos: int = 0) -> None:
         if not self._connected:
-            raise NotConnectedError("souscription impossible : client non connecte")
+            raise NotConnectedError("cannot subscribe: client not connected")
         self._subscriptions.append(Subscription(topic=topic, qos=qos))
 
     def publish(
         self, topic: str, payload: bytes, qos: int = 0, retain: bool = False
     ) -> PublishHandle:
         if not self._connected:
-            raise NotConnectedError("publication impossible : client non connecte")
+            raise NotConnectedError("cannot publish: client not connected")
         handle = PublishHandle(
             Publication(topic=topic, payload=payload, qos=qos, retain=retain)
         )
@@ -95,48 +95,48 @@ class FakeMqttClient:
         return handle
 
     # ------------------------------------------------------------------
-    # Pilotage par le test
+    # Driven by the test
     # ------------------------------------------------------------------
 
     def program_publish_failure(self, count: int = 1) -> None:
-        """Fait echouer les `count` prochaines publications (des la demande)."""
+        """Make the next `count` publications fail (as soon as requested)."""
         if count < 1:
-            raise ValueError(f"count doit valoir au moins 1 : {count!r}")
+            raise ValueError(f"count must be at least 1: {count!r}")
         self._pending_failures += count
 
     def confirm_pending(self) -> None:
-        """Confirme toutes les publications demandees qui ne sont ni confirmees ni echouees."""
+        """Confirm every requested publication that is neither confirmed nor failed."""
         for handle in self._publications:
             if not handle.confirmed and not handle.failed:
                 handle._mark_confirmed()
 
     def set_message_handler(self, handler: Callable[[Message], None]) -> None:
-        """Enregistre un rappel appele a chaque message entrant."""
+        """Register a callback invoked for each incoming message."""
         self._on_message = handler
 
     def set_connection_handler(self, handler: Callable[[bool], None]) -> None:
-        """Enregistre le rappel de cycle de connexion (C11). Aucun effet de bord."""
+        """Register the connection cycle callback (C11). No side effect."""
         self._on_connection = handler
 
     def deliver(self, message: Message) -> None:
-        """Injecte un message entrant et notifie le rappel eventuel."""
+        """Inject an incoming message and notify the callback, if any."""
         self._inbox.append(message)
         if self._on_message is not None:
             self._on_message(message)
 
     def fire_connected(self) -> None:
-        """Notifie une connexion etablie. Declenchee par le TEST, jamais seule."""
+        """Notify an established connection. Triggered by the test, never by itself."""
         self._fire_connection(True)
 
     def fire_disconnected(self) -> None:
-        """Notifie une connexion perdue ou non etablie. Declenchee par le TEST."""
+        """Notify a lost or unestablished connection. Triggered by the test."""
         self._fire_connection(False)
 
     def _fire_connection(self, connected: bool) -> None:
         if self._on_connection is None:
             raise RuntimeError(
-                "aucun handler de connexion enregistre : "
-                "set_connection_handler() n'a pas ete appele"
+                "no connection handler registered: "
+                "set_connection_handler() was not called"
             )
         self._on_connection(connected)
 
@@ -150,12 +150,12 @@ class FakeMqttClient:
 
     @property
     def connected_will(self) -> MqttWill | None:
-        """Testament pose lors du dernier `connect()`, ou `None`."""
+        """Will set by the last `connect()`, or `None`."""
         return self._connected_will
 
     @property
     def publications(self) -> tuple[PublishHandle, ...]:
-        """Publications demandees, dans l'ordre."""
+        """Requested publications, in order."""
         return tuple(self._publications)
 
     @property
@@ -164,10 +164,10 @@ class FakeMqttClient:
 
     @property
     def connection_events(self) -> tuple[str, ...]:
-        """Suite des `connect` / `disconnect`, dans l'ordre."""
+        """Sequence of `connect` / `disconnect` events, in order."""
         return tuple(self._connection_events)
 
     @property
     def inbox(self) -> tuple[Message, ...]:
-        """Messages entrants injectes, dans l'ordre."""
+        """Injected incoming messages, in order."""
         return tuple(self._inbox)

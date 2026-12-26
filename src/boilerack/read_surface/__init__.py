@@ -1,31 +1,30 @@
-"""Surface MQTT de lecture — parties pures (lots C7-C1 et C7-C2).
+"""MQTT read surface.
 
-Ce paquet implemente les parties du contrat `c7-mqtt-read-contract.md` qui sont
-entierement specifiees et sans dependance technique :
+Implements `c7-mqtt-read-contract.md`:
 
-- **C7-C1** : construction des topics (§3.2 a §3.4) et serialisation du payload
-  scalaire (§4.5) ;
-- **C7-C2** : declaration des huit mesures (§4.2), etat de lecture (§6.5),
-  politique de fraicheur (§7.2, §7.3), cloture de cycle et etat de chaine
-  (§8.2), instantane `bridge/telemetry_status` (§6.2, §6.6) ;
-- **C7-C3A** : configuration du prefixe (§3.1, §3.3), testament MQTT, presence
-  `bridge/online` et instantane de demarrage (§5, §7.3) ;
-- **C7-C3B** : lecture des mesures dues, publication scalaire (§4.4, §4.5),
-  ordre par mesure (§4.6), cloture de cycle (§8.2), echeances et republication
-  periodique de l'instantane (§7.2, §7.4), battement (§9).
+- **C7-C1**: topic construction (§3.2 to §3.4) and scalar payload serialisation
+  (§4.5);
+- **C7-C2**: declaration of the ten measurements (§4.2), read state (§6.5),
+  freshness policy (§7.2, §7.3), cycle completion and chain status (§8.2),
+  `bridge/telemetry_status` snapshot (§6.2, §6.6);
+- **C7-C3A**: prefix configuration (§3.1, §3.3), MQTT will, `bridge/online`
+  presence and startup snapshot (§5, §7.3);
+- **C7-C3B**: reading of due measurements, scalar publication (§4.4, §4.5),
+  per-measurement ordering (§4.6), cycle completion (§8.2), deadlines and
+  periodic snapshot republication (§7.2, §7.4), heartbeat (§9).
 
-Les modules C7-C1 et C7-C2 restent **purs** : aucun processus, aucun socket,
-aucun client MQTT, aucun lecteur `vclient`. `publisher` est le seul module du
-paquet a dialoguer avec un client MQTT et un lecteur — tous deux **injectes**,
-jamais construits. L'horloge est toujours injectee ; aucune horloge systeme
-n'est lue. Il n'existe ni boucle, ni thread, ni sommeil : l'appelant pilote.
+The C7-C1 and C7-C2 modules are **pure**: no process, no socket, no MQTT client,
+no `vclient` reader. `publisher` is the only module in the package that talks to
+an MQTT client and a reader, both **injected** and never constructed here. The
+clock is always injected; no system clock is read. There is no loop, no thread
+and no sleep: the caller drives.
 
-Aucune valeur scalaire n'est conservee : elle va du `ReadResult` au payload sans
-transiter par l'etat, qui est une **projection des issues**. Voir
-`state.py` et docs/design/c7c2-read-surface-state.md.
+No scalar value is retained: it goes from the `ReadResult` to the payload without
+passing through the state, which is a **projection of outcomes**. See `state.py`
+and docs/design/c7c2-read-surface-state.md.
 
-Sont DELIBEREMENT absents : toute composition root, toute CLI, tout service,
-toute politique de reconnexion et tout chemin d'ecriture.
+Deliberately absent from this package: any composition root, CLI, service,
+reconnection policy or write path.
 """
 
 from __future__ import annotations
@@ -60,30 +59,30 @@ from boilerack.read_surface.topics import (
 )
 
 __all__ = [
-    # C7-C1 — topics
+    # C7-C1: topics
     "InvalidMqttTopic",
     "normalize_prefix",
     "build_topic",
     "TELEMETRY_SUFFIXES",
     "BRIDGE_SUFFIXES",
     "V1_SUFFIXES",
-    # C7-C1 — payload
+    # C7-C1: payload
     "format_scalar",
-    # C7-C2 — declaration
+    # C7-C2: declaration
     "MeasurementSpec",
     "default_fresh_max",
     "V1_MEASUREMENTS",
-    # C7-C2 — etat et cycles
+    # C7-C2: state and cycles
     "MeasurementState",
     "ReadSurfaceState",
     "ChainStatus",
     "record_result",
     "complete_cycle",
-    # C7-C2 — instantane
+    # C7-C2: snapshot
     "PublicResult",
     "build_snapshot",
     "snapshot_to_json",
-    # C7-C3A/B — configuration, presence et publieur
+    # C7-C3A/B: configuration, presence and publisher
     "ReadSurfaceConfig",
     "MeasurementReader",
     "ReadSurfacePublisher",

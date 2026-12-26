@@ -1,67 +1,64 @@
-"""Profil de PRODUCTION : les roles reellement inscriptibles (lot W4-D).
+"""Production profile: the roles that are actually writable (lot W4-D).
 
-Pendant de `boilerack.testing.fake_profile`, mais pour la vraie chaudiere. Ce
-module ne contient que des DONNEES : le schema et ses invariants restent dans
-`boilerack.core.profile`, et rien n'est valide ici qui le soit deja la-bas.
+Counterpart of `boilerack.testing.fake_profile`, for the real boiler. This
+module contains data only: the schema and its invariants stay in
+`boilerack.core.profile`, and nothing already validated there is validated here.
 
-LES QUATRE ROLES — PARITE DE REMPLACEMENT
-    Le pont historique ecrit QUATRE roles en production, tous reellement
-    utilises par ses consommateurs aval. Le profil les declare tous les quatre :
-    sans eux, Boilerack ne peut pas remplacer le pont, il ne peut que
-    l'accompagner.
+The four roles: replacement parity
+    The legacy bridge wrote four roles in production, all actually used by its
+    downstream consumers. The profile declares all four: without them,
+    Boilerack could not replace the bridge, only accompany it.
 
-    La borne « un seul role inscriptible » est LEVEE par arbitrage humain, au
-    titre de la parite de remplacement. Elle avait un motif, et ce motif
-    subsiste en partie : voir la reserve ci-dessous.
+    The "single writable role" limit was lifted by human decision, for the sake
+    of replacement parity. It had a rationale, part of which still stands: see
+    the reservation below.
 
-RESERVE — CARACTERISATION, ET CE QUI N'EST PAS PROUVE
-    Une seule des quatre ecritures a ete CARACTERISEE au sens de W4-C : celle de
-    `setNiveauM1`, par la campagne terrain du 22 aout 2026, puis confirmee par
-    G.2 et W4-S. W4-C §15 le dit sans detour : « elle ne prouve rien au-delà de
-    `setNiveauM1` ».
+Reservation: characterisation, and what is not proven
+    Only one of the four writes was characterised in the sense of W4-C: that of
+    `setNiveauM1`, by the field campaign of 22 August 2026, later confirmed by
+    G.2 and W4-S. W4-C §15 states it plainly: "it proves nothing beyond
+    `setNiveauM1`".
 
-    Les trois autres sont ecrites quotidiennement par le pont historique — leur
-    comportement est donc EXERCE —, mais leur reponse de transport n'a jamais
-    ete observee sous protocole. La premiere ecriture reelle emise par Boilerack
-    sur chacune d'elles sera une PREMIERE, au sens de W4-F, et releve du meme
-    regime d'autorisation que les precedentes.
+    The other three were written daily by the legacy bridge, so their behaviour
+    has been exercised, but W4-C did not observe their transport response under
+    protocol. The first real write emitted by Boilerack on each of them falls,
+    in the sense of W4-F, under the same authorisation regime as the earlier
+    ones.
 
-    Declarer un role ne l'ecrit pas : la surface transactionnelle demeure fermee
-    tant que `[transaction_surface].enabled` n'est pas persiste a `true`.
+    Declaring a role does not write it: the transactional surface stays closed
+    until `[transaction_surface].enabled` is persisted as `true`.
 
-POURQUOI AUCUN ROLE EN LECTURE SEULE
-    `CommandSpec` accepte `write=None`, et le profil factice s'en sert pour
-    couvrir un cas de rejet. En production, la surface de lecture ne consomme
-    PAS `Profile` : elle a sa propre declaration, `read_surface/measurements.py`,
-    dont le module explique pourquoi. Un role en lecture seule n'aurait donc ici
-    aucun consommateur.
+Why there is no read-only role
+    `CommandSpec` accepts `write=None`, and the fake profile uses it to cover a
+    rejection case. In production, the read surface does not consume `Profile`:
+    it has its own declaration, `read_surface/measurements.py`, which explains
+    why. A read-only role would therefore have no consumer here.
 
-VOCABULAIRE DES ROLES — REPRIS, NON INVENTE
-    `heating_curve_shift` n'est pas un nom cree pour l'occasion. L'autorite
-    normative est `c7-mqtt-read-contract.md` §4.2, dont la table associe deja ce
-    role a `getNiveauM1` — et le qualifie d'`entier`, ce que ce profil retrouve
-    par une autre source, A5 §5.3.
+Role vocabulary: reused, not invented
+    `heating_curve_shift` was not coined for the occasion. The normative
+    authority is `c7-mqtt-read-contract.md` §4.2, whose table already maps this
+    role to `getNiveauM1` and qualifies it as an integer, which this profile
+    corroborates from another source, A5 §5.3.
 
-    `read_surface/measurements.py` en est une TRANSCRIPTION, pas l'autorite : ce
-    module et celui-ci transcrivent le meme contrat pour deux usages differents.
-    Un test croise les deux transcriptions, non pour fonder le nom, mais pour
-    detecter qu'elles divergeraient. Un second vocabulaire pour une seule
-    grandeur serait une dette immediate.
+    `read_surface/measurements.py` is a transcription of it, not the authority:
+    that module and this one transcribe the same contract for two different
+    uses. A test cross-checks the two transcriptions, not to establish the name
+    but to detect any divergence. A second vocabulary for a single quantity
+    would be immediate debt.
 
-CE QUE CE MODULE NE DECIDE PAS
-    Ni la signature d'une invocation reussie, ni la classification d'une issue de
-    transport : W4-A §9 en est l'autorite, et l'adaptateur d'ecriture — non
-    encore livre — en sera le siege. Un profil declare des grandeurs ; il ne lit
-    pas une sortie de processus.
+What this module does not decide
+    Neither the signature of a successful invocation, nor the classification of
+    a transport outcome: W4-A §9 is the authority for those, and the write
+    adapter (`boilerack.adapters.vclient_write`) implements it. A profile
+    declares quantities; it does not read process output.
 
-    Ni le verdict metier. `confirm_tolerance` alimente la relecture du coeur
-    (C3) ; elle ne dit pas qu'une valeur a ete appliquee.
+    Nor the business verdict. `confirm_tolerance` feeds the core's read-back
+    (C3); it does not say that a value was applied.
 
-FRONTIERE
-    Construire ce profil n'active rien. `build_transaction_surface` exige AUSSI
-    un `VClient` ecrivain, qui n'existe pas : la voie transactionnelle reste
-    fermee par cette seconde dependance. La composition relève de W4-E, la
-    bascule terrain de W4-F.
+Boundary
+    Building this profile activates nothing. `build_transaction_surface` also
+    requires a writing `VClient`. Composition belongs to W4-E, the field
+    switch-over to W4-F.
 """
 
 from __future__ import annotations
@@ -72,79 +69,78 @@ from boilerack.core.profile import CommandSpec, Profile, ValueType
 
 __all__ = ["PRODUCTION_PROFILE_NAME", "build_production_profile"]
 
-#: Nom du profil, sur le modele de `fake-c3` : usage et version, rien de plus.
+#: Profile name, modelled on `fake-c3`: usage and version, nothing more.
 PRODUCTION_PROFILE_NAME: Final = "production-v1"
 
-#: Provenance des bornes, du pas et de la tolerance. `CommandSpec` l'exige non
-#: vide precisement pour qu'aucune borne n'entre sans source citable.
+#: Provenance of the bounds, step and tolerance. `CommandSpec` requires it to be
+#: non-empty precisely so that no bound enters without a citable source.
 #:
-#: Les quatre sources citent le meme couple : la documentation arsenal du pont
-#: `boiler_pi`, et le code du pont historique lui-meme — seul temoin executable
-#: des bornes qu'il applique en production.
+#: The sources come from the same pair: the arsenal documentation of the
+#: `boiler_pi` bridge, and the code of the legacy bridge itself, the only
+#: executable witness of the bounds it applied in production.
 _SHIFT_BOUNDS_SOURCE: Final = (
     "arsenal — 00_documentation_arsenal/outils_externes/boiler_pi/mqtt.md §5.3 "
-    "(type int, bornes [-13 ; 40], pas 1, tolerance de confirmation nulle) ; "
-    "role et commande de lecture : c7-mqtt-read-contract.md §4.2 ; "
-    "ecriture caracterisee par w4c-write-capture-protocol.md §16"
+    "(type int, bounds [-13, 40], step 1, zero confirmation tolerance); "
+    "role and read command: c7-mqtt-read-contract.md §4.2; "
+    "write characterised by w4c-write-capture-protocol.md §16"
 )
 
 _DHW_BOUNDS_SOURCE: Final = (
-    "pont historique boiler_mqtt.py v0.5, DHW_SETPOINT_MIN/MAX = [10 ; 60], "
-    "normalisation entiere ; role et commande de lecture : "
-    "c7-mqtt-read-contract.md §4.2 ; ecriture NON caracterisee au sens de W4-C"
+    "legacy bridge boiler_mqtt.py v0.5, DHW_SETPOINT_MIN/MAX = [10, 60], "
+    "integer normalisation; role and read command: "
+    "c7-mqtt-read-contract.md §4.2; write NOT characterised in the sense of W4-C"
 )
 
 _HEATING_BOUNDS_SOURCE: Final = (
-    "pont historique boiler_mqtt.py v0.5, HEATING_TEMPERATURE_MIN/MAX = "
-    "[5 ; 30], normalisation entiere ; role et commande de lecture : "
-    "c7-mqtt-read-contract.md §4.2 ; ecriture NON caracterisee au sens de W4-C"
+    "legacy bridge boiler_mqtt.py v0.5, HEATING_TEMPERATURE_MIN/MAX = "
+    "[5, 30], integer normalisation; role and read command: "
+    "c7-mqtt-read-contract.md §4.2; write NOT characterised in the sense of W4-C"
 )
 
 _SLOPE_BOUNDS_SOURCE: Final = (
-    "pont historique boiler_mqtt.py v0.5, CURVE_SLOPE_MIN/MAX = [0.2 ; 3.5], "
-    "CURVE_SLOPE_STEP = 0.1, tolerance de representation 1e-9 ; role et "
-    "commande de lecture : c7-mqtt-read-contract.md §4.2 ; ecriture NON "
-    "caracterisee au sens de W4-C"
+    "legacy bridge boiler_mqtt.py v0.5, CURVE_SLOPE_MIN/MAX = [0.2, 3.5], "
+    "CURVE_SLOPE_STEP = 0.1, representation tolerance 1e-9; role and "
+    "read command: c7-mqtt-read-contract.md §4.2; write NOT "
+    "characterised in the sense of W4-C"
 )
 
 
 def build_production_profile() -> Profile:
-    """Construit le profil de production.
+    """Build the production profile.
 
-    QUATRE roles, exactement ceux que le pont historique ecrit en production :
+    Four roles, exactly those the legacy bridge wrote in production:
 
-    - `dhw_setpoint`         — consigne ECS, `getTempWWsoll` / `setTempWWsoll`,
-      entier, [10 ; 60], pas 1 ;
-    - `heating_setpoint`     — consigne de chauffage du circuit M1,
-      `getTempRaumNorSollM1` / `setTempRaumNorSollM1`, entier, [5 ; 30], pas 1 ;
-    - `heating_curve_shift`  — decalage parallele de la courbe, `getNiveauM1` /
-      `setNiveauM1`, entier, [-13 ; 40], pas 1 ;
-    - `heating_curve_slope`  — pente de la courbe, `getNeigungM1` /
-      `setNeigungM1`, FLOTTANT, [0.2 ; 3.5], pas 0.1.
+    - `dhw_setpoint`: domestic hot water setpoint, `getTempWWsoll` /
+      `setTempWWsoll`, integer, [10, 60], step 1;
+    - `heating_setpoint`: heating setpoint of circuit M1,
+      `getTempRaumNorSollM1` / `setTempRaumNorSollM1`, integer, [5, 30], step 1;
+    - `heating_curve_shift`: parallel shift of the heating curve, `getNiveauM1` /
+      `setNiveauM1`, integer, [-13, 40], step 1;
+    - `heating_curve_slope`: slope of the heating curve, `getNeigungM1` /
+      `setNeigungM1`, float, [0.2, 3.5], step 0.1.
 
-    TOLERANCE DE CONFIRMATION
-        Nulle pour les trois roles entiers : la relecture confirme par egalite
-        exacte, ce que `_confirms` applique deja pour tout role entier.
+    Confirmation tolerance
+        Zero for the three integer roles: the read-back confirms by exact
+        equality, which `_confirms` already applies to every integer role.
 
-        Pour la pente, seule grandeur flottante, la tolerance vaut `1e-9` — une
-        tolerance de REPRESENTATION, non de valeur. Le pont historique retient
-        le meme ordre de grandeur pour la meme raison : `0.1` n'est pas
-        representable exactement en binaire, et exiger l'egalite stricte
-        rejetterait des relectures pourtant justes. Elle ne tolere aucun ecart
-        metier : deux crans de pente sont distants de `0.1`, soit cent millions
-        de fois cette tolerance.
+        For the slope, the only float, the tolerance is `1e-9`: a tolerance of
+        representation, not of value. The legacy bridge uses the same order of
+        magnitude for the same reason: `0.1` has no exact binary representation,
+        and strict equality would reject read-backs that are in fact correct. It
+        tolerates no business deviation: two slope steps are `0.1` apart, one
+        hundred million times this tolerance.
 
-    DIFFERENCE ASSUMEE AVEC LE PONT HISTORIQUE
-        Le pont historique ARRONDIT la valeur recue avant de borner
+    Deliberate difference from the legacy bridge
+        The legacy bridge rounds the received value before bounding it
         (`int(round(float(value)))`, `round(float(value), 1)`). Boilerack
-        REJETTE : une valeur hors grille est refusee, jamais ramenee. La
-        doctrine « REJECT, jamais clamp » de `core/validation.py` prevaut, et
-        elle est plus stricte — un consommateur qui envoyait `20.4` en consigne
-        recevait un `20` silencieux ; il recevra desormais un rejet explicite.
+        rejects: an off-grid value is refused, never adjusted. The "reject,
+        never clamp" doctrine of `core/validation.py` prevails, and it is
+        stricter: a consumer sending `20.4` as a setpoint used to get a silent
+        `20`; it now gets an explicit rejection.
 
-    La fonction ne prend aucun parametre et ne lit aucun fichier : le profil est
-    une constante du protocole, pas une configuration d'installation. Rien ici
-    n'est propre a un deploiement — ni hote, ni port, ni chemin, ni topic.
+    The function takes no parameter and reads no file: the profile is a protocol
+    constant, not installation configuration. Nothing here is specific to a
+    deployment: no host, port, path or topic.
     """
     dhw_setpoint = CommandSpec(
         role="dhw_setpoint",

@@ -67,7 +67,7 @@ def test_configuration_minimale_valide(ecrire) -> None:
 
 
 def test_fichier_absent(tmp_path) -> None:
-    with pytest.raises(ConfigurationError, match="introuvable"):
+    with pytest.raises(ConfigurationError, match="file not found"):
         load_config(tmp_path / "nexiste.pas")
 
 
@@ -79,12 +79,12 @@ def test_repertoire_au_lieu_d_un_fichier(tmp_path) -> None:
 
 
 def test_toml_malforme(ecrire) -> None:
-    with pytest.raises(ConfigurationError, match="TOML invalide"):
+    with pytest.raises(ConfigurationError, match="invalid TOML"):
         load_config(ecrire("[mqtt\nhost = 1\n"))
 
 
 def test_table_inconnue_refusee(ecrire) -> None:
-    with pytest.raises(ConfigurationError, match=r"table inconnue.*\[divers\]"):
+    with pytest.raises(ConfigurationError, match=r"unknown table.*\[divers\]"):
         load_config(ecrire(MINIMALE + '\n[divers]\nx = 1\n'))
 
 
@@ -97,12 +97,12 @@ def test_table_inconnue_refusee(ecrire) -> None:
     ],
 )
 def test_cle_inconnue_refusee_dans_chaque_table(ecrire, table, content) -> None:
-    with pytest.raises(ConfigurationError, match=rf"cle inconnue : \[{table}\]"):
+    with pytest.raises(ConfigurationError, match=rf"unknown key: \[{table}\]"):
         load_config(ecrire(content))
 
 
 def test_table_qui_n_en_est_pas_une(ecrire) -> None:
-    with pytest.raises(ConfigurationError, match=r"\[mqtt\] doit etre une table"):
+    with pytest.raises(ConfigurationError, match=r"\[mqtt\] must be a table"):
         load_config(ecrire('mqtt = 1\n[vclient]\nexecutable = "v"\n'))
 
 
@@ -117,7 +117,7 @@ def test_cle_obligatoire_absente(ecrire, key, content) -> None:
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(content))
     assert key in str(capture.value)
-    assert "obligatoire" in str(capture.value)
+    assert "is required" in str(capture.value)
 
 
 def test_tables_optionnelles_absentes(ecrire) -> None:
@@ -217,7 +217,7 @@ def test_un_booleen_est_refuse_partout_ou_un_entier_est_attendu(
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(gabarit.format(v=booleen)))
     assert key in str(capture.value)
-    assert "entier" in str(capture.value)
+    assert "an integer" in str(capture.value)
     assert "bool" in str(capture.value)
 
 
@@ -226,7 +226,7 @@ def test_un_flottant_est_refuse_la_ou_un_entier_est_attendu(ecrire, key, gabarit
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(gabarit.format(v="30.5")))
     assert key in str(capture.value)
-    assert "entier" in str(capture.value)
+    assert "an integer" in str(capture.value)
 
 
 @pytest.mark.parametrize(("key", "gabarit"), _CLES_ENTIERES)
@@ -251,12 +251,12 @@ def test_type_errone_la_ou_une_chaine_est_attendue(ecrire, key, content) -> None
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(content))
     assert key in str(capture.value)
-    assert "chaine" in str(capture.value)
+    assert "a string" in str(capture.value)
 
 
 @pytest.mark.parametrize("value", ["1", '"true"', "1.0"])
 def test_tls_refuse_ce_qui_n_est_pas_un_booleen(ecrire, value) -> None:
-    with pytest.raises(ConfigurationError, match=r"\[mqtt\].tls doit etre un booleen"):
+    with pytest.raises(ConfigurationError, match=r"\[mqtt\].tls must be a boolean"):
         load_config(ecrire(f'[mqtt]\nhost = "b"\ntls = {value}\n[vclient]\nexecutable = "v"\n'))
 
 
@@ -271,7 +271,7 @@ def test_read_timeout_accepte_entier_et_flottant(ecrire, ecrit, attendu) -> None
 
 @pytest.mark.parametrize("value", ["true", "false", '"5"'])
 def test_read_timeout_refuse_booleen_et_chaine(ecrire, value) -> None:
-    with pytest.raises(ConfigurationError, match=r"\[vclient\].read_timeout_s doit etre un nombre"):
+    with pytest.raises(ConfigurationError, match=r"\[vclient\].read_timeout_s must be a number"):
         load_config(
             ecrire(f'[mqtt]\nhost = "b"\n[vclient]\nexecutable = "v"\nread_timeout_s = {value}\n')
         )
@@ -339,7 +339,7 @@ def test_heartbeat_false_est_une_erreur_de_type(ecrire) -> None:
         load_config(ecrire(MINIMALE + "\n[read_surface]\nheartbeat_period_s = false\n"))
     message = str(capture.value)
     assert "[read_surface].heartbeat_period_s" in message
-    assert "entier" in message and "bool" in message
+    assert "an integer" in message and "bool" in message
 
 
 def test_heartbeat_negatif_refuse(ecrire) -> None:
@@ -366,7 +366,7 @@ def test_cles_hors_surface_refusees_nommement(ecrire, key) -> None:
     with pytest.raises(ConfigurationError) as capture:
         load_config(ecrire(f'[mqtt]\nhost = "b"\n{key} = "x"\n[vclient]\nexecutable = "v"\n'))
     assert f"[mqtt].{key}" in str(capture.value)
-    assert "interdit" in str(capture.value)
+    assert "is forbidden" in str(capture.value)
 
 
 def test_secret_absent_donne_none(ecrire) -> None:

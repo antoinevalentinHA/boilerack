@@ -648,7 +648,7 @@ def test_une_valeur_irrepresentable_ne_lance_aucun_processus() -> None:
     )
     r = adapt.write("setNiveauM1", float("nan"))
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "non fabricable" in r.detail
+    assert "cannot build invocation" in r.detail
 
 
 def test_la_fabrique_ne_porte_aucune_constante_de_site() -> None:
@@ -807,7 +807,7 @@ def test_un_espacement_interne_n_emet_rien(mauvais: str) -> None:
     )
     r = adapt.write(mauvais, 2.0)
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "non fabricable" in r.detail
+    assert "cannot build invocation" in r.detail
 
 
 def test_les_noms_a_espacement_de_bordure_restent_refuses_par_le_lecteur() -> None:
@@ -935,7 +935,7 @@ def test_une_valeur_de_type_invalide_est_refusee_sans_processus(mauvaise) -> Non
     )
     r = adapt.write("setNiveauM1", mauvaise)
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "non fabricable" in r.detail
+    assert "cannot build invocation" in r.detail
 
 
 @pytest.mark.parametrize("mauvaise", ["deux", None, [2], True])
@@ -1354,7 +1354,7 @@ def test_l_observation_existe_quand_le_lancement_echoue() -> None:
     # Le verdict de transport est INCHANGE : la table fermee de W4-A §9 statue
     # sans jamais consulter l'observation.
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "lancement impossible" in r.detail
+    assert "launch failed" in r.detail
 
     obs = r.observation
     assert obs is not None

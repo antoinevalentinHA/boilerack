@@ -160,12 +160,12 @@ def test_une_seule_commande_par_invocation() -> None:
 @pytest.mark.parametrize(
     ("name", "why"),
     [
-        ("", "non vide"),
-        (" getTempKist", "espaces"),
-        ("getTempKist ", "espaces"),
-        ("getTemp\nKist", "controle"),
-        ("getTemp\x00Kist", "controle"),
-        ("getTempKist,getTempA", "virgule"),
+        ("", "non-empty string"),
+        (" getTempKist", "whitespace"),
+        ("getTempKist ", "whitespace"),
+        ("getTemp\nKist", "control character"),
+        ("getTemp\x00Kist", "control character"),
+        ("getTempKist,getTempA", "comma"),
         ("-J", "option"),
     ],
 )
@@ -309,14 +309,14 @@ def test_une_sortie_partielle_en_timeout_n_est_jamais_exploitee() -> None:
 @pytest.mark.parametrize(
     ("body", "why"),
     [
-        (b"pas du json\n", "JSON invalide"),
-        (b"", "JSON invalide"),
-        (b'{"command":"getTempKist"}\n', "racine JSON non liste"),
-        (b'"une chaine"\n', "racine JSON non liste"),
-        (b"[]\n", "liste JSON vide"),
+        (b"pas du json\n", "invalid JSON"),
+        (b"", "invalid JSON"),
+        (b'{"command":"getTempKist"}\n', "JSON root is not a list"),
+        (b'"une chaine"\n', "JSON root is not a list"),
+        (b"[]\n", "empty JSON list"),
         (b'[{"command":"a","value":1,"raw":"","error":""},'
-         b'{"command":"b","value":2,"raw":"","error":""}]\n', "ambigue"),
-        (b'["pas un objet"]\n', "non objet"),
+         b'{"command":"b","value":2,"raw":"","error":""}]\n', "ambiguous response"),
+        (b'["pas un objet"]\n', "not an object"),
     ],
 )
 def test_structures_inexploitables(body: bytes, why: str) -> None:
@@ -330,7 +330,7 @@ def test_commande_differente_de_celle_demandee() -> None:
     lect, _ = lecteur(outcome(stdout=json_lecture(command="getTempA")))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "commande inattendue" in r.detail
+    assert "unexpected command" in r.detail
 
 
 @pytest.mark.parametrize("absent", ["command", "value", "raw", "error"])
@@ -348,7 +348,7 @@ def test_value_non_numerique(value: object) -> None:
     lect, _ = lecteur(outcome(stdout=json_lecture(value=value)))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non numerique" in r.detail
+    assert "non-numeric value" in r.detail
 
 
 @pytest.mark.parametrize("value", [True, False])
@@ -357,7 +357,7 @@ def test_value_booleenne_refusee(value: bool) -> None:
     lect, _ = lecteur(outcome(stdout=json_lecture(value=value)))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non numerique" in r.detail
+    assert "non-numeric value" in r.detail
 
 
 @pytest.mark.parametrize("litteral", ["NaN", "Infinity", "-Infinity"])
@@ -368,7 +368,7 @@ def test_value_non_finie(litteral: str) -> None:
     lect, _ = lecteur(outcome(stdout=body))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non finie" in r.detail
+    assert "non-finite value" in r.detail
 
 
 def test_command_non_textuel() -> None:
@@ -390,7 +390,7 @@ def test_stdout_non_decodable() -> None:
     lect, _ = lecteur(outcome(stdout=b"\xff\xfe\x00 pas de l'utf-8"))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non decodable" in r.detail
+    assert "not decodable" in r.detail
 
 
 def test_stderr_non_decodable_n_empeche_pas_le_verdict() -> None:

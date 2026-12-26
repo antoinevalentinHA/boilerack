@@ -167,13 +167,13 @@ def test_default_fresh_max(period: int, attendu: int) -> None:
 
 @pytest.mark.parametrize("period", [0, -1, -30])
 def test_default_fresh_max_refuse_une_periode_non_positive(period: int) -> None:
-    with pytest.raises(ValueError, match="strictement positif"):
+    with pytest.raises(ValueError, match="strictly positive"):
         default_fresh_max(period)
 
 
 @pytest.mark.parametrize("period", [True, False, 30.0, "30", None])
 def test_default_fresh_max_refuse_un_type_invalide(period: object) -> None:
-    with pytest.raises(ValueError, match="doit etre un entier"):
+    with pytest.raises(ValueError, match="must be an integer"):
         default_fresh_max(period)  # type: ignore[arg-type]
 
 
@@ -195,33 +195,33 @@ def test_declaration_valide_acceptee() -> None:
 @pytest.mark.parametrize("field_label", ["role", "read", "suffix"])
 @pytest.mark.parametrize("value", ["", None, 7, b"x"])
 def test_chaines_obligatoires(field_label: str, value: object) -> None:
-    with pytest.raises(ValueError, match="chaine non vide"):
+    with pytest.raises(ValueError, match="non-empty string"):
         _spec(**{field_label: value})
 
 
 @pytest.mark.parametrize("field_label", ["period_s", "fresh_max_s"])
 @pytest.mark.parametrize("value", [True, False, 30.0, "30", None])
 def test_entiers_obligatoires_booleens_refuses(field_label: str, value: object) -> None:
-    with pytest.raises(ValueError, match="doit etre un entier"):
+    with pytest.raises(ValueError, match="must be an integer"):
         _spec(**{field_label: value})
 
 
 @pytest.mark.parametrize("period", [0, -5])
 def test_periode_strictement_positive(period: int) -> None:
-    with pytest.raises(ValueError, match="strictement positif"):
+    with pytest.raises(ValueError, match="strictly positive"):
         _spec(period_s=period, fresh_max_s=999)
 
 
 @pytest.mark.parametrize("seuil", [0, -5])
 def test_seuil_strictement_positif(seuil: int) -> None:
-    with pytest.raises(ValueError, match="strictement positif"):
+    with pytest.raises(ValueError, match="strictly positive"):
         _spec(fresh_max_s=seuil)
 
 
 @pytest.mark.parametrize("seuil", [30, 29, 1])
 def test_seuil_doit_depasser_strictement_la_periode(seuil: int) -> None:
     """§7.2 : « `fresh_max` **MUST** etre strictement superieur a `P` »."""
-    with pytest.raises(ValueError, match="strictement superieur"):
+    with pytest.raises(ValueError, match="strictly greater"):
         _spec(period_s=30, fresh_max_s=seuil)
 
 

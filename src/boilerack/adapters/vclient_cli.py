@@ -1,38 +1,35 @@
-"""Lecteur `vclient` en ligne de commande — LECTURE SEULE.
+"""Command-line `vclient` reader: read-only.
 
-Traduit une invocation `vclient -J` en `ReadResult`, en s'appuyant
-exclusivement sur :
+Translates a `vclient -J` invocation into a `ReadResult`, relying exclusively on:
 
-- `ProcessRunner` et `VclientConfig`, livres en C4 ;
-- les signatures reellement observees et versionnees en C5
-  (`docs/design/c5-vclient-contract.md`, `tests/fixtures/vclient/`) ;
-- les six valeurs actuelles de `TransportStatus`, inchangees.
+- `ProcessRunner` and `VclientConfig`, delivered in C4;
+- the signatures actually observed and versioned in C5
+  (`docs/design/c5-vclient-contract.md`, `tests/fixtures/vclient/`);
+- the six current values of `TransportStatus`, unchanged.
 
-ABSENCE VOLONTAIRE D'ECRITURE
-    Ce composant expose `read` et **rien d'autre**. Il ne possede pas de
-    methode `write` et ne satisfait donc PAS le protocole `VClient`, qui exige
-    les deux. Ce n'est pas un oubli : c'est la conclusion d'une analyse du
-    moteur transactionnel.
+DELIBERATE ABSENCE OF WRITE
+    This component exposes `read` and nothing else. It has no `write` method and
+    therefore does not satisfy the `VClient` protocol, which requires both. This is
+    not an oversight but the conclusion of an analysis of the transactional engine.
 
-    Le moteur pose `write_invoked = True` AVANT d'appeler `write`, et traite
-    tout statut ambigu ou imprevu — comme toute exception levee a partir de
-    l'invocation — en « potentiellement emis », donc en tentant une relecture
-    de confirmation. Une methode `write` bouchon, quelle que soit sa forme,
-    conduirait donc a une relecture ; si la valeur courante de la chaudiere se
-    trouvait egale a la cible, le moteur conclurait `applied` pour une ecriture
-    JAMAIS TENTEE. Le seul statut qui l'eviterait est `DAEMON_UNREACHABLE`,
-    qui serait un mensonge typé.
+    The engine sets `write_invoked = True` before calling `write`, and treats any
+    ambiguous or unexpected status (like any exception raised from the invocation
+    onwards) as "possibly sent", and so attempts a confirmation read-back. A stub
+    `write` method, whatever its form, would therefore lead to a read-back; if the
+    boiler's current value happened to equal the target, the engine would conclude
+    `applied` for a write that was never attempted. The only status that would avoid
+    this is `DAEMON_UNREACHABLE`, which would be a typed lie.
 
-    Une methode absente est honnete ; une methode bouchon serait dangereuse.
-    La conformite `VClient` attendait la caracterisation reelle de l'ecriture.
+    A missing method is honest; a stub method would be dangerous. `VClient`
+    conformance had to wait for the write to be characterised for real.
 
-    ELLE A EU LIEU. La campagne W4-C a observe une ecriture acceptee, et W4-B en
-    a tire `adapters.vclient_write.VClientCli`, qui ETEND cette classe et ajoute
-    `write`. Ce lecteur-ci reste volontairement en lecture seule : le
-    raisonnement ci-dessus vaut toujours pour lui, et l'ecriture est ailleurs.
+    That has since happened. Campaign W4-C observed an accepted write, from which
+    W4-B derived `adapters.vclient_write.VClientCli`, which extends this class and
+    adds `write`. This reader deliberately stays read-only: the reasoning above still
+    holds for it, and writing lives elsewhere.
 
-Ce module ne contacte aucun systeme reel par lui-meme : il delegue au
-`ProcessRunner` qu'on lui injecte.
+This module contacts no real system by itself: it delegates to the injected
+`ProcessRunner`.
 """
 
 from __future__ import annotations
@@ -49,43 +46,43 @@ from boilerack.transport.vclient import ReadResult, TransportStatus
 __all__ = ["VClientCliReader", "InvalidCommandName"]
 
 
-#: Unique signal d'erreur structuree reellement observe en C5. Toute autre
-#: valeur non vide de `error` releve de `TRANSPORT_ERROR` : rien d'autre n'a
-#: ete caracterise, et deviner serait inventer.
+#: The only structured error signal actually observed in C5. Any other non-empty
+#: `error` value maps to `TRANSPORT_ERROR`: nothing else has been characterised, and
+#: guessing would be inventing.
 _UNKNOWN_COMMAND_ERROR: Final = "ERR: command unknown"
 
-#: Nom de commande : au moins un caractere, aucun caractere de controle, et
-#: aucune virgule — `-c` accepte une LISTE separee par des virgules, si bien
-#: qu'une virgule permettrait de faire executer plusieurs commandes.
+#: Command name: at least one character, no control character, and no comma. `-c`
+#: accepts a comma-separated list, so a comma would allow several commands to be
+#: executed.
 _CONTROL_CHARS: Final = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class InvalidCommandName(ValueError):
-    """Nom de commande refuse avant toute invocation de processus."""
+    """Command name refused before any process is invoked."""
 
 
 class VClientCliReader:
-    """Lecteur `vclient -J`, en LECTURE SEULE.
+    """`vclient -J` reader, read-only.
 
-    N'expose que `read`. Voir la docstring du module pour la raison, qui tient
-    a la surete du moteur transactionnel et non a un perimetre arbitraire.
+    Exposes only `read`. See the module docstring for the reason, which is the safety of
+    the transactional engine and not an arbitrary scope decision.
     """
 
     def __init__(self, config: VclientConfig, runner: ProcessRunner) -> None:
         self._config = config
         self._runner = runner
 
-    # -- Construction d'arguments ------------------------------------------
+    # -- Argument construction ---------------------------------------------
 
     def build_args(self, command: str) -> list[str]:
-        """Construit la ligne d'arguments, sans shell ni concatenation.
+        """Builds the argument line, without shell or concatenation.
 
-        Forme retenue, identique a celle observee en production :
+        The form used, identical to the one observed in production:
             <executable> [-h <host>] [-p <port>] -J -c <command>
 
-        `-J` (JSON long) est la seule option de sortie utilisee : C5 a etabli
-        que le champ `error` y est le discriminant, et que `raw` porte la
-        valeur et son unite sans analyse lexicale.
+        `-J` (long JSON) is the only output option used: C5 established that its `error`
+        field is the discriminator, and that `raw` carries the value and its unit without
+        lexical analysis.
         """
         self._validate_command(command)
         args = [self._config.executable]
@@ -98,39 +95,39 @@ class VClientCliReader:
 
     @staticmethod
     def _validate_command(command: str) -> None:
-        """Protection minimale, sans grammaire propre a une chaudiere.
+        """Minimal protection, with no boiler-specific grammar.
 
-        Le projet ne definit aucune grammaire de nom de commande : `CommandSpec`
-        exige seulement une chaine non vide, et les noms sont explicitement
-        « opaques pour le transport ». On se limite donc au strict necessaire
-        pour qu'un nom ne puisse pas changer le sens de la ligne d'arguments.
+        The project defines no grammar for command names: `CommandSpec` only requires a
+        non-empty string, and names are explicitly "opaque to the transport". The checks are
+        therefore limited to what is strictly needed to stop a name from changing the
+        meaning of the argument line.
 
-        Aucune liste blanche de datapoints n'est definie ici : elle appartient
-        au profil, pas au transport.
+        No datapoint allowlist is defined here: it belongs to the profile, not to the
+        transport.
         """
         if not isinstance(command, str) or command == "":
-            raise InvalidCommandName("le nom de commande doit etre une chaine non vide")
+            raise InvalidCommandName("command name must be a non-empty string")
         if command.strip() != command:
-            raise InvalidCommandName("le nom de commande ne doit pas etre entoure d'espaces")
+            raise InvalidCommandName("command name must not have leading or trailing whitespace")
         if _CONTROL_CHARS.search(command):
-            raise InvalidCommandName("le nom de commande contient un caractere de controle")
+            raise InvalidCommandName("command name contains a control character")
         if "," in command:
             raise InvalidCommandName(
-                "la virgule permettrait de passer plusieurs commandes a -c"
+                "a comma would allow several commands to be passed to -c"
             )
         if command.startswith("-"):
             raise InvalidCommandName(
-                "un nom commencant par '-' serait ambigu avec une option"
+                "a name starting with '-' would be ambiguous with an option"
             )
 
-    # -- Lecture ------------------------------------------------------------
+    # -- Read ---------------------------------------------------------------
 
     def read(self, command: str) -> ReadResult:
-        """Execute une lecture et classe son issue.
+        """Performs a read and classifies its outcome.
 
-        Ne leve jamais pour une issue de transport : toute cause est portee par
-        `ReadResult.status`. Seul un nom de commande invalide leve
-        `InvalidCommandName`, avant toute invocation de processus.
+        Never raises for a transport outcome: every cause is carried by `ReadResult.status`.
+        Only an invalid command name raises `InvalidCommandName`, before any process is
+        invoked.
         """
         args = self.build_args(command)
         result = self._runner.run(args, timeout=self._config.read_timeout_s)
@@ -139,50 +136,49 @@ class VClientCliReader:
     # -- Classification -----------------------------------------------------
 
     def _classify(self, command: str, result: ProcessResult) -> ReadResult:
-        """Ordre de decision, du plus certain au plus incertain.
+        """Decision order, from most to least certain.
 
-        Chaque etape n'utilise que des signaux etablis en C5. Ce qui n'est pas
-        prouve tombe dans un statut prudent, jamais dans `OK`.
+        Each step uses only signals established in C5. Whatever is not proven falls into a
+        conservative status, never into `OK`.
         """
-        # 1. Echec de lancement local : aucune commande n'a atteint le demon.
-        #    C6 ne ratifie PAS `CLIENT_UNAVAILABLE` : on reste prudent.
-        #    On s'appuie sur le drapeau typé `launch_failed` plutot que sur la
-        #    chaine `launch_error`, qui vaut "" par defaut et non `None`.
+        # 1. Local launch failure: no command reached the daemon.
+        #    C6 does not ratify `CLIENT_UNAVAILABLE`, so stay conservative.
+        #    Rely on the typed `launch_failed` flag rather than on the `launch_error`
+        #    string, which defaults to "" and not to `None`.
         if result.launch_failed:
             return ReadResult(
                 status=TransportStatus.TRANSPORT_ERROR,
-                detail=f"lancement impossible ({result.launch_error or 'cause inconnue'})",
+                detail=f"launch failed ({result.launch_error or 'unknown cause'})",
             )
 
-        # 2. Budget de temps epuise : on ne tente PAS d'exploiter une sortie
-        #    partielle comme un succes.
+        # 2. Time budget exhausted: do not try to use partial output as a success.
         if result.timed_out:
-            return ReadResult(status=TransportStatus.TIMEOUT, detail="budget de temps epuise")
+            return ReadResult(status=TransportStatus.TIMEOUT, detail="time budget exhausted")
 
-        # 3. Demon injoignable : signature EXACTE observee en C5. Aucune
-        #    generalisation a tout code retour non nul.
+        # 3. Daemon unreachable: the exact signature observed in C5. Not generalised to
+        #    every non-zero return code.
         if result.returncode == 1 and result.stdout == b"" and result.stderr == b"":
             return ReadResult(
                 status=TransportStatus.DAEMON_UNREACHABLE,
-                detail="code retour 1, aucune sortie sur les deux flux",
+                detail="return code 1, no output on either stream",
             )
 
-        # 4. Decodage STRICT et separe. Aucune substitution silencieuse.
+        # 4. Strict, separate decoding. No silent substitution.
         try:
             stdout = result.stdout.decode("utf-8")
         except UnicodeDecodeError:
             return ReadResult(
-                status=TransportStatus.UNUSABLE_OUTPUT, detail="stdout non decodable en UTF-8"
+                status=TransportStatus.UNUSABLE_OUTPUT, detail="stdout not decodable as UTF-8"
             )
         try:
-            # `stderr` est decode pour le diagnostic uniquement. Il ne participe
-            # JAMAIS a la classification : C5 a montre qu'un message d'erreur y
-            # figure alors que `stdout` reste formellement bien forme.
+            # `stderr` is decoded for diagnosis only. It never takes part in the
+            # classification: C5 showed that an error message may appear there while
+            # `stdout` remains formally well-formed.
             stderr = result.stderr.decode("utf-8")
         except UnicodeDecodeError:
-            stderr = "<stderr non decodable>"
+            stderr = "<undecodable stderr>"
 
-        # 5. Structure JSON attendue.
+        # 5. Expected JSON structure.
         thing, failure = self._extract_object(command, stdout)
         if failure is not None:
             return ReadResult(
@@ -192,79 +188,79 @@ class VClientCliReader:
 
         error = thing["error"]
         if error != "":
-            # 6. Commande inconnue : UNIQUEMENT le signal exact observe.
+            # 6. Unknown command: only the exact signal observed.
             if error == _UNKNOWN_COMMAND_ERROR:
                 return ReadResult(
                     status=TransportStatus.UNKNOWN_COMMAND,
                     raw=stdout,
-                    detail=self._with_stderr("commande inconnue", stderr),
+                    detail=self._with_stderr("unknown command", stderr),
                 )
-            # 7. Autre erreur structuree : aucune classification nouvelle.
+            # 7. Any other structured error: no new classification.
             return ReadResult(
                 status=TransportStatus.TRANSPORT_ERROR,
                 raw=stdout,
-                detail=self._with_stderr(f"erreur structuree : {error}", stderr),
+                detail=self._with_stderr(f"structured error: {error}", stderr),
             )
 
-        # 8. Succes : uniquement si la valeur est un nombre fini.
+        # 8. Success: only if the value is a finite number.
         value = thing["value"]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return ReadResult(
                 status=TransportStatus.UNUSABLE_OUTPUT,
                 raw=stdout,
-                detail=f"value non numerique ({type(value).__name__})",
+                detail=f"non-numeric value ({type(value).__name__})",
             )
         if not math.isfinite(value):
             return ReadResult(
                 status=TransportStatus.UNUSABLE_OUTPUT,
                 raw=stdout,
-                detail=f"value non finie ({value!r})",
+                detail=f"non-finite value ({value!r})",
             )
 
-        # `raw` conserve la sortie observee, sans reparsing de l'unite.
+        # `raw` keeps the observed output, without re-parsing the unit.
         return ReadResult(status=TransportStatus.OK, value=float(value), raw=stdout)
 
-    # -- Extraction structuree ---------------------------------------------
+    # -- Structured extraction ---------------------------------------------
 
     @staticmethod
     def _extract_object(command: str, stdout: str) -> tuple[dict[str, Any] | None, str | None]:
-        """Rend l'objet utile, ou la raison pour laquelle la sortie est inexploitable.
+        """Returns the useful object, or the reason why the output is unusable.
 
-        Toute ambiguite de structure est un echec : on n'accepte jamais
-        silencieusement le premier objet d'une reponse a plusieurs elements.
+        Any structural ambiguity is a failure: the first object of a multi-element response
+        is never silently accepted.
         """
         try:
             body = json.loads(stdout)
         except (json.JSONDecodeError, ValueError):
-            return None, "JSON invalide"
+            return None, "invalid JSON"
 
         if not isinstance(body, list):
-            return None, f"racine JSON non liste ({type(body).__name__})"
+            return None, f"JSON root is not a list ({type(body).__name__})"
         if len(body) == 0:
-            return None, "liste JSON vide"
+            return None, "empty JSON list"
         if len(body) > 1:
-            return None, f"reponse ambigue : {len(body)} objets pour une lecture unique"
+            return None, f"ambiguous response: {len(body)} objects for a single read"
 
         thing = body[0]
         if not isinstance(thing, dict):
-            return None, f"element JSON non objet ({type(thing).__name__})"
+            return None, f"JSON element is not an object ({type(thing).__name__})"
 
         missing_files = [c for c in ("command", "value", "raw", "error") if c not in thing]
         if missing_files:
-            return None, f"champs manquants : {', '.join(missing_files)}"
+            return None, f"missing fields: {', '.join(missing_files)}"
 
         if not isinstance(thing["command"], str):
-            return None, "champ command non textuel"
+            return None, "command field is not a string"
         if thing["command"] != command:
-            return None, f"commande inattendue : {thing['command']!r} au lieu de {command!r}"
+            return None, f"unexpected command: {thing['command']!r} instead of {command!r}"
         if not isinstance(thing["error"], str):
-            return None, "champ error non textuel"
+            return None, "error field is not a string"
 
         return thing, None
 
     @staticmethod
     def _with_stderr(message: str, stderr: str) -> str:
-        """Joint `stderr` au diagnostic, sans jamais lui faire porter le verdict."""
+        """Appends `stderr` to the diagnostic, without ever letting it decide the verdict."""
         excerpt = stderr.strip()
         if not excerpt:
             return message

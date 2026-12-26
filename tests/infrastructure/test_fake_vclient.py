@@ -53,28 +53,28 @@ def test_ordre_exact_des_appels_enregistre() -> None:
 
 def test_appel_inattendu_quand_sequence_epuisee() -> None:
     fake = _fake()
-    with pytest.raises(UnexpectedCall, match="plus aucune interaction"):
+    with pytest.raises(UnexpectedCall, match="no programmed interaction left"):
         fake.read("get_value")
 
 
 def test_appel_inattendu_mauvaise_operation() -> None:
     fake = _fake()
     fake.expect_read("get_value", returns=1.0)
-    with pytest.raises(UnexpectedCall, match="attendu read"):
+    with pytest.raises(UnexpectedCall, match="expected read"):
         fake.write("set_value", 3)
 
 
 def test_appel_inattendu_mauvaise_commande() -> None:
     fake = _fake()
     fake.expect_read("get_value", returns=1.0)
-    with pytest.raises(UnexpectedCall, match="attendu read 'get_value'"):
+    with pytest.raises(UnexpectedCall, match="expected read 'get_value'"):
         fake.read("get_other")
 
 
 def test_arguments_incorrects_sur_ecriture() -> None:
     fake = _fake()
     fake.expect_write("set_value", 50, result=WriteResult(TransportStatus.OK))
-    with pytest.raises(UnexpectedCall, match="argument inattendu"):
+    with pytest.raises(UnexpectedCall, match="unexpected argument"):
         fake.write("set_value", 51)
 
 
@@ -85,7 +85,7 @@ def test_reponse_programmee_non_consommee() -> None:
     fake.read("get_value")
 
     assert len(fake.unconsumed()) == 1
-    with pytest.raises(UnconsumedExpectations, match="1 interaction"):
+    with pytest.raises(UnconsumedExpectations, match="1 unconsumed interaction"):
         fake.assert_all_consumed()
 
 

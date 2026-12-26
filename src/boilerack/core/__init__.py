@@ -1,18 +1,19 @@
-"""Coeur transactionnel generique de `boilerack`.
+"""Generic transactional core of `boilerack`.
 
-Ce paquet contient la logique metier du bridge, entierement testable au travers
-des interfaces et des doubles introduits en C2 (horloge, transport `vcontrold`,
-transport MQTT). Il ne contient AUCUN transport reel : ni Paho, ni socket, ni
-sous-processus, ni acces fichier.
+This package holds the bridge's business logic, fully testable through the
+interfaces and test doubles introduced in C2 (clock, `vcontrold` transport,
+MQTT transport). It contains no real transport: no Paho, no socket, no
+subprocess, no file access.
 
-Responsabilites, separees en modules a responsabilite unique :
+One responsibility per module:
 
-- `command`  : modele immuable d'une commande admise ;
-- `ack`      : modele d'acquittement, statuts fermes, raisons et serialisation ;
-- `profile`  : schema declaratif des roles de commande ;
-- `validation` : validation generique pilotee par le profil ;
-- `dedup`    : registre `in_flight` (volatil) et cache terminal (TTL monotone) ;
-- `engine`   : moteur transactionnel qui orchestre le tout.
+- `command`: immutable model of an admitted command;
+- `ack`: acknowledgement model, closed statuses, reasons and serialisation;
+- `profile`: declarative schema of command roles;
+- `validation`: generic, profile-driven validation;
+- `dedup`: `in_flight` registry (volatile) and terminal cache (monotonic TTL);
+- `engine`: transactional engine orchestrating the whole;
+- `production_profile`: the roles that are actually writable in production.
 """
 
 from __future__ import annotations

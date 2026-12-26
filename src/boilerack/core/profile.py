@@ -1,12 +1,11 @@
-"""Profil declaratif : schema minimal des roles de commande.
+"""Declarative profile: minimal schema of command roles.
 
-Un profil associe des ROLES generiques a des specifications techniques etroites.
-Il ne contient AUCUNE donnee proprietaire : ni adresse Optolink, ni longueur, ni
-code d'unite. Les noms de commandes `read` / `write` sont des chaines opaques
-transmises telles quelles au transport.
+A profile maps generic roles to narrow technical specifications. It contains no
+proprietary data: no Optolink address, no length, no unit code. The `read` /
+`write` command names are opaque strings passed as is to the transport.
 
-Chaque specification porte la provenance de ses bornes et de son pas
-(`bounds_source`), pour qu'aucune borne ne soit introduite sans source.
+Each specification carries the provenance of its bounds and step
+(`bounds_source`), so that no bound is introduced without a source.
 """
 
 from __future__ import annotations
@@ -17,37 +16,36 @@ from enum import Enum
 
 
 class ValueType(str, Enum):
-    """Type numerique d'une valeur de commande."""
+    """Numeric type of a command value."""
 
     INTEGER = "integer"
     FLOAT = "float"
 
 
 class ProfileError(Exception):
-    """Schema de profil invalide (defaut de declaration, pas d'execution)."""
+    """Invalid profile schema (a declaration fault, not an execution one)."""
 
 
 def _check_finite(value: float, field: str, role: str) -> float:
     number = float(value)
     if not math.isfinite(number):
-        raise ProfileError(f"[{role}] {field} doit etre fini : {value!r}")
+        raise ProfileError(f"[{role}] {field} must be finite: {value!r}")
     return number
 
 
 @dataclass(frozen=True)
 class CommandSpec:
-    """Specification d'un role de commande.
+    """Specification of a command role.
 
-    - `read`  : commande de transport pour relire la valeur (obligatoire) ;
-    - `write` : commande de transport pour ecrire ; `None` => role en lecture
-      seule, sans aucune surface d'ecriture ;
-    - `type`  : `integer` ou `float` ;
-    - `min` / `max` : bornes inclusives ;
-    - `step`  : pas de la grille de valeurs admissibles (> 0) ;
-    - `confirm_tolerance` : tolerance de confirmation par relecture (>= 0) ;
-    - `idempotent` : la v1 n'expose QUE des commandes idempotentes (doit etre
-      `True`) ;
-    - `bounds_source` : provenance des bornes et du pas (chaine non vide).
+    - `read`: transport command used to read the value back (required);
+    - `write`: transport command used to write; `None` => read-only role, with
+      no write surface;
+    - `type`: `integer` or `float`;
+    - `min` / `max`: inclusive bounds;
+    - `step`: step of the grid of admissible values (> 0);
+    - `confirm_tolerance`: read-back confirmation tolerance (>= 0);
+    - `idempotent`: v1 exposes idempotent commands only (must be `True`);
+    - `bounds_source`: provenance of the bounds and step (non-empty string).
     """
 
     role: str
@@ -64,20 +62,20 @@ class CommandSpec:
     def __post_init__(self) -> None:
         role = self.role
         if not role:
-            raise ProfileError("un role doit avoir un identifiant non vide.")
+            raise ProfileError("a role must have a non-empty identifier.")
         if not self.read:
-            raise ProfileError(f"[{role}] read doit etre une commande non vide.")
+            raise ProfileError(f"[{role}] read must be a non-empty command.")
         if self.write is not None and self.write == "":
-            raise ProfileError(f"[{role}] write vide : utiliser None pour lecture seule.")
+            raise ProfileError(f"[{role}] empty write: use None for a read-only role.")
         if not isinstance(self.type, ValueType):
-            raise ProfileError(f"[{role}] type inconnu : {self.type!r}")
+            raise ProfileError(f"[{role}] unknown type: {self.type!r}")
         if not self.idempotent:
             raise ProfileError(
-                f"[{role}] la v1 n'expose que des commandes idempotentes."
+                f"[{role}] v1 exposes idempotent commands only."
             )
         if not self.bounds_source:
             raise ProfileError(
-                f"[{role}] bounds_source obligatoire : provenance des bornes et du pas."
+                f"[{role}] bounds_source is required: provenance of the bounds and step."
             )
 
         low = _check_finite(self.min, "min", role)
@@ -85,41 +83,41 @@ class CommandSpec:
         step = _check_finite(self.step, "step", role)
         tol = _check_finite(self.confirm_tolerance, "confirm_tolerance", role)
         if low > high:
-            raise ProfileError(f"[{role}] min ({low}) doit etre <= max ({high}).")
+            raise ProfileError(f"[{role}] min ({low}) must be <= max ({high}).")
         if step <= 0:
-            raise ProfileError(f"[{role}] step doit etre strictement positif : {step!r}")
+            raise ProfileError(f"[{role}] step must be strictly positive: {step!r}")
         if tol < 0:
-            raise ProfileError(f"[{role}] confirm_tolerance doit etre >= 0 : {tol!r}")
+            raise ProfileError(f"[{role}] confirm_tolerance must be >= 0: {tol!r}")
 
         if self.type is ValueType.INTEGER:
             for name, number in (("min", low), ("max", high), ("step", step)):
                 if not float(number).is_integer():
                     raise ProfileError(
-                        f"[{role}] type integer exige un {name} entier : {number!r}"
+                        f"[{role}] type integer requires {name} to be an integer: {number!r}"
                     )
 
     @property
     def writable(self) -> bool:
-        """Vrai si le role expose une surface d'ecriture."""
+        """True if the role exposes a write surface."""
         return self.write is not None
 
 
 @dataclass(frozen=True)
 class Profile:
-    """Ensemble de roles de commande, indexes par identifiant de role."""
+    """Set of command roles, indexed by role identifier."""
 
     name: str
     commands: dict[str, CommandSpec]
 
     def __post_init__(self) -> None:
         if not self.name:
-            raise ProfileError("un profil doit avoir un nom non vide.")
+            raise ProfileError("a profile must have a non-empty name.")
         for role, spec in self.commands.items():
             if spec.role != role:
                 raise ProfileError(
-                    f"cle de role {role!r} != CommandSpec.role {spec.role!r}."
+                    f"role key {role!r} != CommandSpec.role {spec.role!r}."
                 )
 
     def get(self, role: str) -> CommandSpec | None:
-        """Specification du role, ou `None` s'il est inconnu du profil."""
+        """Specification of the role, or `None` if unknown to the profile."""
         return self.commands.get(role)

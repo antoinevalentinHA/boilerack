@@ -283,7 +283,7 @@ def test_le_debordement_est_journalise(caplog) -> None:
     depot.offer(message(rid(1)))
     with caplog.at_level(logging.WARNING, logger="boilerack.command_intake"):
         sans_bloquer(lambda: depot.offer(message(rid(2))))
-    assert any("depot de commande sature" in r.getMessage() for r in caplog.records)
+    assert any("command intake full" in r.getMessage() for r in caplog.records)
 
 
 def test_le_depot_est_sur_entre_fils() -> None:

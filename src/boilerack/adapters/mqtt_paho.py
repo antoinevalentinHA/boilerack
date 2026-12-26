@@ -1,52 +1,47 @@
-"""Adaptateur MQTT reel fonde sur Paho MQTT v2 (`CallbackAPIVersion.VERSION2`).
+"""Concrete MQTT adapter built on Paho MQTT v2 (`CallbackAPIVersion.VERSION2`).
 
-Implemente la frontiere `MqttClient` de C2 en traduisant honnetement les
-callbacks Paho en objets du domaine transport. Il ne porte AUCUNE politique
-metier : ni validation, ni deduplication, ni cache, ni ACK, ni retry, ni
-decodage du payload.
+Implements the C2 `MqttClient` boundary by faithfully translating Paho callbacks into
+transport domain objects. It carries no business policy: no validation,
+deduplication, caching, ACK, retry or payload decoding.
 
-Honnetete du `PublishHandle` (arbitrage C4-A / A2 ratifie) :
+`PublishHandle` honesty (ratified decision C4-A / A2):
 
-- `publish()` cree un handle DEMANDE et n'est JAMAIS considere comme confirme du
-  seul fait que l'appel a rendu la main ;
-- un code retour immediat non nul (p. ex. `MQTT_ERR_NO_CONN`) marque le handle
-  ECHOUE (echec etabli) ;
-- la CONFIRMATION ne provient que du callback `on_publish` correspondant (PUBACK
-  en QoS 1) ;
-- jamais de `wait_for_publish()` (aucune attente indefinie de PUBACK).
+- `publish()` creates a handle in the requested state, never considered confirmed
+  merely because the call returned;
+- a non-zero immediate return code (e.g. `MQTT_ERR_NO_CONN`) marks the handle as
+  failed (an established failure);
+- confirmation comes only from the matching `on_publish` callback (PUBACK in QoS 1);
+- `wait_for_publish()` is never used (no unbounded wait for a PUBACK).
 
-Course PUBACK / enregistrement (A2, durci C4-CORR) : `on_publish` s'execute sur
-le thread reseau de Paho et peut preceder l'enregistrement du handle par
-`publish()`. Un verrou protege un registre `mid -> PublishHandle` et un ensemble
-BORNE de `mid` acquittes tot. Ce dernier n'accepte un credit QUE pendant une
-FENETRE DE CORRELATION ouverte (`_registering > 0`, i.e. une publication est en
-train de s'enregistrer) ; des qu'aucune publication n'enregistre plus, tout
-credit non consomme est PURGE. Consequences garanties :
+PUBACK / registration race (A2, hardened by C4-CORR): `on_publish` runs on Paho's
+network thread and may precede the registration of the handle by `publish()`. A lock
+protects a `mid -> PublishHandle` registry and a bounded set of early-acknowledged
+`mid`s. That set accepts a credit only while a correlation window is open
+(`_registering > 0`, i.e. a publication is being registered); as soon as no
+publication is registering any more, every unconsumed credit is purged. This
+guarantees that:
 
-- un PUBACK precoce legitime confirme la publication en cours ;
-- un double PUBACK apres confirmation ne cree aucun credit pour une publication
-  future ;
-- un `mid` inconnu ou orphelin n'est jamais memorise sans limite ;
-- la reutilisation ulterieure d'un `mid` ne confirme jamais un nouveau handle
-  sans nouveau PUBACK ;
-- un rappel en double est idempotent ; aucun callback externe n'est appele sous
-  verrou ; aucune attente bloquante.
+- a legitimate early PUBACK confirms the publication in progress;
+- a duplicate PUBACK after confirmation creates no credit for a future publication;
+- an unknown or orphan `mid` is never remembered without bound;
+- later reuse of a `mid` never confirms a new handle without a new PUBACK;
+- a duplicate callback is idempotent, no external callback is called under the lock,
+  and there is no blocking wait.
 
-QoS (A3) : `boilerack` publie ses ACK en QoS 1, ou `on_publish` vaut PUBACK et
-donc confirmation reelle. En QoS 0, `on_publish` ne prouve que la remise LOCALE a
-Paho, pas la reception par le broker : ne pas confondre les deux semantiques.
+QoS (A3): `boilerack` publishes its ACKs in QoS 1, where `on_publish` means PUBACK and
+hence real confirmation. In QoS 0, `on_publish` only proves local hand-over to Paho,
+not reception by the broker: do not confuse the two semantics.
 
-Souscriptions (W0) : un registre INTERNE conserve les souscriptions logiques
-demandees — `topic -> qos` — et l'adaptateur les reemet apres chaque CONNACK
-reussi. Sans cela, une session neuve les perdrait SILENCIEUSEMENT et le pont
-cesserait de recevoir sans que rien ne le signale. Le registre n'est ni une
-politique de reconnexion, ni une session persistante : W0 garantit la REEMISSION
-d'un SUBSCRIBE, jamais son acceptation par le broker. Voir
-`docs/design/w0-mqtt-subscription-recovery.md`.
+Subscriptions (W0): an internal registry keeps the requested logical subscriptions
+(`topic -> qos`), and the adapter re-sends them after every successful CONNACK.
+Otherwise a fresh session would silently lose them, and the bridge would stop
+receiving with nothing to signal it. The registry is neither a reconnection policy nor
+a persistent session: W0 guarantees that a SUBSCRIBE is re-sent, never that the broker
+accepts it. See `docs/design/w0-mqtt-subscription-recovery.md`.
 
-Reconnexion (A4) : C4 n'ajoute AUCUNE politique metier de reconnexion. Seul le
-comportement natif de Paho est utilise (boucle reseau via `loop_start`). Une
-deconnexion est exposee honnetement et jamais masquee en connexion saine.
+Reconnection (A4): C4 adds no reconnection policy of its own. Only Paho's native
+behaviour is used (network loop via `loop_start`). A disconnection is reported
+honestly and never disguised as a healthy connection.
 """
 
 from __future__ import annotations
@@ -67,23 +62,22 @@ from boilerack.transport.mqtt import (
 
 logger = logging.getLogger(__name__)
 
-# `MQTT_ERR_SUCCESS` vaut 0 dans Paho. On tente d'importer la constante officielle
-# pour rester fidele a l'API, sans coupler l'import de ce module a Paho : les
-# tests injectent un client et n'installent aucune dependance reseau a l'import.
-# `MQTTErrorCode` est une enumeration d'entiers ; `int` couvre donc la constante
-# importee comme le repli, et la comparaison `rc != _MQTT_ERR_SUCCESS` porte sur
-# des entiers dans les deux cas.
+# `MQTT_ERR_SUCCESS` is 0 in Paho. Try to import the official constant to stay faithful
+# to the API, without coupling the import of this module to Paho: tests inject a client
+# and need no network dependency at import time. `MQTTErrorCode` is an integer
+# enumeration, so `int` covers both the imported constant and the fallback, and
+# `rc != _MQTT_ERR_SUCCESS` compares integers in both cases.
 _MQTT_ERR_SUCCESS: int
-try:  # pragma: no cover - depend de l'installation de Paho
+try:  # pragma: no cover - depends on Paho being installed
     from paho.mqtt.client import MQTT_ERR_SUCCESS as _MQTT_ERR_SUCCESS
 except Exception:  # pragma: no cover
     _MQTT_ERR_SUCCESS = 0
 
 
 class PahoLike(Protocol):
-    """Sous-ensemble de l'API Paho v2 reellement utilise par l'adaptateur.
+    """Subset of the Paho v2 API actually used by the adapter.
 
-    Permet d'injecter un faux client dans les tests sans dependre de Paho.
+    Allows tests to inject a fake client without depending on Paho.
     """
 
     on_connect: Any
@@ -106,59 +100,54 @@ class PahoLike(Protocol):
 
 
 def _reason_is_success(reason_code: object) -> bool:
-    """Vrai si un `reason_code` Paho v2 (ou un entier) indique un succes."""
+    """True if a Paho v2 `reason_code` (or an integer) indicates success."""
     if reason_code is None:
         return True
     is_failure = getattr(reason_code, "is_failure", None)
     if is_failure is not None:
         return not bool(is_failure)
     try:
-        # `reason_code` est `object` : la conversion n'est tentee que sous
-        # `try`, et l'echec est rattrape juste dessous. Le code d'erreur reel
-        # est `call-overload`, non `arg-type`.
-        # Sous `strict`, la conversion rend `Any` : le code `no-any-return`
-        # s'ajoute a `call-overload`, que mypy signale comme non couvert sinon.
+        # `reason_code` is an `object`: the conversion is only attempted under `try`, and
+        # its failure is caught just below. The actual error code is `call-overload`, not
+        # `arg-type`. Under `strict` the conversion returns `Any`, so `no-any-return` is
+        # needed as well as `call-overload`; mypy reports it as uncovered otherwise.
         return int(reason_code) == 0  # type: ignore[call-overload, no-any-return]
     except (TypeError, ValueError):
         return False
 
 
 class PahoMqttClient:
-    """Adaptateur `MqttClient` fonde sur Paho v2.
+    """`MqttClient` adapter built on Paho v2.
 
-    Le client Paho est INJECTABLE : les tests fournissent un faux client. En
-    l'absence d'injection, un client Paho reel est construit paresseusement
-    (import de Paho differe a `_build_client`).
+    The Paho client is injectable: tests provide a fake client. Without injection, a real
+    Paho client is built lazily (the Paho import is deferred to `_build_client`).
     """
 
     def __init__(self, config: MqttConfig, *, client: PahoLike | None = None) -> None:
         self._config = config
         self._lock = threading.Lock()
         self._pending: dict[int, PublishHandle] = {}
-        # Crédits d'ACK précoces (PUBACK arrivé pendant qu'un `publish()` enregistre
-        # encore son `mid`). Bornés : n'existent QUE pendant une fenêtre de
-        # corrélation ouverte (`_registering > 0`) et sont purgés dès qu'aucune
-        # publication n'est en cours d'enregistrement.
+        # Early ACK credits (PUBACK received while a `publish()` is still registering its
+        # `mid`). Bounded: they exist only while a correlation window is open
+        # (`_registering > 0`) and are purged as soon as no publication is registering.
         self._early_acks: set[int] = set()
-        # Nombre de `publish()` actuellement dans leur fenêtre d'enregistrement
-        # (entre l'appel `client.publish()` et l'enregistrement du handle).
+        # Number of `publish()` calls currently in their registration window (between the
+        # `client.publish()` call and the registration of the handle).
         self._registering = 0
         self._handler: MessageHandler | None = None
-        # C11 : rappel de cycle de connexion. `None` est LEGITIME — un
-        # consommateur qui n'a pas d'obligation de presence, comme le coeur
-        # transactionnel, n'en enregistre aucun. Ce n'est pas un repli
-        # silencieux : c'est l'absence d'un destinataire.
+        # C11: connection lifecycle callback. `None` is legitimate: a consumer with no
+        # presence obligation, such as the transactional core, registers none. This is
+        # not a silent fallback but the absence of a recipient.
         self._connection_handler: ConnectionHandler | None = None
         self._connected = False
-        # W0 : souscriptions LOGIQUES demandees par l'appelant, `topic -> qos`.
-        # Un `dict` suffit et porte exactement la semantique contractee : une
-        # entree par topic, ordre d'INSERTION preserve, et une redeclaration de
-        # QoS met la valeur a jour SANS deplacer la cle. Aucune structure
-        # dediee, aucun registre public.
+        # W0: logical subscriptions requested by the caller, `topic -> qos`. A `dict`
+        # carries exactly the contracted semantics: one entry per topic, insertion order
+        # preserved, and redeclaring a QoS updates the value without moving the key. No
+        # dedicated structure, no public registry.
         self._subscription_registry: dict[str, int] = {}
 
         self._client: PahoLike = client if client is not None else self._build_client(config)
-        # Cablage des callbacks Paho v2.
+        # Wire up the Paho v2 callbacks.
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_publish = self._on_publish
@@ -166,12 +155,11 @@ class PahoMqttClient:
 
     @staticmethod
     def _build_client(config: MqttConfig) -> PahoLike:
-        # Import de Paho UNIQUEMENT ici : les tests injectent un client et ne
-        # dependent jamais de Paho. Aucune politique de reconnexion maison n'est
-        # installee : on s'en remet au comportement natif de Paho.
-        # `paho.mqtt.client` ne REEXPORTE pas explicitement `CallbackAPIVersion`,
-        # et `strict` interdit la reexportation implicite. Le defaut est celui du
-        # paquet tiers, non du notre : l'attribut existe et est documente par Paho.
+        # Paho is imported only here: tests inject a client and never depend on Paho. No
+        # home-grown reconnection policy is installed; Paho's native behaviour is relied
+        # upon. `paho.mqtt.client` does not explicitly re-export `CallbackAPIVersion`, and
+        # `strict` forbids implicit re-export. The defect is in the third-party package,
+        # not ours: the attribute exists and is documented by Paho.
         from paho.mqtt.client import (  # type: ignore[attr-defined]
             CallbackAPIVersion,
             Client,
@@ -184,22 +172,21 @@ class PahoMqttClient:
             client.tls_set()
         return client
 
-    # -- cycle de connexion --------------------------------------------------
+    # -- connection lifecycle ------------------------------------------------
 
     def connect(self, will: MqttWill | None = None) -> None:
-        """Pose le testament PUIS ouvre la connexion, dans cet ordre exact.
+        """Sets the will, then opens the connection, in that exact order.
 
-        Paho documente que `will_set()` « must be called before connect() to
-        have any effect » : le testament est empaquete dans le CONNECT. L'ordre
-        est donc encapsule ici plutot que confie a l'appelant.
+        Paho documents that `will_set()` "must be called before connect() to have any
+        effect": the will is packed into the CONNECT. The order is therefore encapsulated
+        here rather than left to the caller.
 
-        `will=None` appelle `will_clear()` : sans cela, un testament pose lors
-        d'une connexion anterieure survivrait SILENCIEUSEMENT a une nouvelle
-        connexion censee ne pas en porter.
+        `will=None` calls `will_clear()`: otherwise a will set for an earlier connection
+        would silently survive into a new connection that is not supposed to carry one.
 
-        Le testament reste attache au client Paho et est reemis dans chaque
-        CONNECT : une reconnexion native le conserve, aucune action n'est
-        requise. Aucune politique de reconnexion metier n'est ajoutee.
+        The will stays attached to the Paho client and is re-sent in every CONNECT: a native
+        reconnection keeps it and no action is required. No application-level reconnection
+        policy is added.
         """
         cfg = self._config
         if will is not None:
@@ -209,8 +196,8 @@ class PahoMqttClient:
         else:
             self._client.will_clear()
         self._client.connect(cfg.host, cfg.port, cfg.keepalive)
-        # Boucle reseau native de Paho (thread d'arriere-plan). Aucune politique
-        # de reconnexion metier ajoutee.
+        # Paho's native network loop (background thread). No application-level
+        # reconnection policy is added.
         self._client.loop_start()
 
     def disconnect(self) -> None:
@@ -220,36 +207,33 @@ class PahoMqttClient:
             self._connected = False
 
     def subscribe(self, topic: str, qos: int = 0) -> None:
-        """Enregistre l'intention PUIS la transmet au client (W0 §7).
+        """Records the intent, then passes it to the client (W0 §7).
 
-        L'enregistrement precede la transmission et a lieu INCONDITIONNELLEMENT :
-        il ne depend ni de l'etat de la connexion, ni de l'issue de la
-        transmission. Si `client.subscribe` leve, l'intention reste enregistree
-        et sera reemise au prochain CONNACK reussi.
+        Recording precedes transmission and is unconditional: it depends neither on the
+        connection state nor on the outcome of the transmission. If `client.subscribe`
+        raises, the intent stays recorded and will be re-sent on the next successful CONNACK.
 
-        CONSEQUENCE A CONNAITRE (W0 §7.1) : il n'existe aucun retrait. Une
-        souscription demandee une fois engage cet objet jusqu'a sa fin de vie.
+        Known consequence (W0 §7.1): there is no removal. A subscription requested once binds
+        this object until the end of its life.
 
-        Un second appel identique est TRANSMIS comme le premier — l'appelant a
-        demande deux fois — mais ne cree pas de seconde entree.
+        A second identical call is transmitted like the first (the caller asked twice) but
+        does not create a second entry.
         """
         with self._lock:
             self._subscription_registry[topic] = qos
-        # Hors verrou : W0 §14 interdit toute emission vers Paho sous verrou.
+        # Outside the lock: W0 §14 forbids any call into Paho while holding it.
         self._client.subscribe(topic, qos)
 
     def _restore_subscriptions(self) -> None:
-        """Reemet toutes les souscriptions enregistrees (W0 §8).
+        """Re-sends every recorded subscription (W0 §8).
 
-        Opere sur un INSTANTANE pris sous verrou, jamais sur la structure
-        vivante : un `subscribe()` concurrent — possible, C11 P12 etablissant
-        qu'un rappel peut survenir pendant le demarrage de l'appelant — ne doit
-        pas modifier la collection en cours de parcours.
+        Works on a snapshot taken under the lock, never on the live structure: a concurrent
+        `subscribe()` must not modify the collection being iterated. That can happen, since
+        C11 P12 establishes that a callback may occur while the caller is starting up.
 
-        Un echec est journalise avec son topic, N'EST PAS propage dans la boucle
-        Paho, NE RETIRE PAS l'intention, et n'interrompt pas les suivantes.
-        Aucun indicateur de sante n'est cree : `online` ne signifie pas
-        « souscriptions restaurees » (W0 §11.2).
+        A failure is logged with its topic, is not propagated into the Paho loop, does not
+        remove the intent, and does not interrupt the following ones. No health indicator is
+        created: `online` does not mean "subscriptions restored" (W0 §11.2).
         """
         with self._lock:
             instant = tuple(self._subscription_registry.items())
@@ -258,7 +242,7 @@ class PahoMqttClient:
                 self._client.subscribe(topic, qos)
             except Exception as exc:
                 logger.warning(
-                    "restauration de souscription en echec, intention conservee "
+                    "subscription restore failed, intent kept "
                     "topic=%s qos=%s exc=%s",
                     topic,
                     qos,
@@ -273,11 +257,10 @@ class PahoMqttClient:
         publication = Publication(topic=topic, payload=payload, qos=qos, retain=retain)
         handle = PublishHandle(publication)
 
-        # Ouverture de la FENETRE DE CORRELATION : dès maintenant (avant même
-        # `client.publish()`), un PUBACK précoce arrivant sur le thread réseau
-        # sera reconnu comme légitime. On ne tient PAS le verrou pendant
-        # `client.publish()` (aucun callback externe sous verrou, aucun risque
-        # de réentrance).
+        # Open the correlation window: from now on (even before `client.publish()`), an
+        # early PUBACK arriving on the network thread is recognised as legitimate. The
+        # lock is not held during `client.publish()` (no external callback under the
+        # lock, no re-entrancy risk).
         with self._lock:
             self._registering += 1
         confirm_now = False
@@ -288,27 +271,25 @@ class PahoMqttClient:
             mid = getattr(info, "mid", None)
 
             if rc != _MQTT_ERR_SUCCESS:
-                # Echec ETABLI et immediat : le broker/transport a refuse la remise.
+                # Established, immediate failure: the broker/transport refused delivery.
                 failed = True
             else:
                 with self._lock:
                     if mid in self._early_acks:
-                        # Le PUBACK a précédé cet enregistrement (course A2) :
-                        # crédit légitime pour CETTE publication, consommé ici.
+                        # The PUBACK preceded this registration (race A2): a legitimate credit
+                        # for this publication, consumed here.
                         self._early_acks.discard(mid)
                         confirm_now = True
                     else:
-                        # `mid` vient d'un `getattr` sur l'objet rendu par
-                        # Paho : l'adaptateur ne DECODE rien et le memorise
-                        # tel quel. Le registre est indexe par ce que le
-                        # transport a fourni, sans le reinterpreter.
+                        # `mid` comes from a `getattr` on the object returned by Paho: the
+                        # adapter decodes nothing and stores it as is. The registry is keyed
+                        # by what the transport provided, without reinterpreting it.
                         self._pending[mid] = handle  # type: ignore[index]
         finally:
-            # Fermeture de la fenêtre. Quand plus AUCUNE publication n'enregistre,
-            # tout crédit d'ACK précoce non consommé est OBSOLETE : on le purge.
-            # Un ACK orphelin (double PUBACK, `mid` inconnu, ou `mid` promis à une
-            # réutilisation future) ne peut donc jamais survivre a la quiescence,
-            # ni confirmer une publication ultérieure sans nouveau PUBACK.
+            # Close the window. Once no publication is registering, any unconsumed early
+            # ACK credit is obsolete and is purged. An orphan ACK (duplicate PUBACK,
+            # unknown `mid`, or `mid` due for later reuse) can therefore never survive
+            # quiescence, nor confirm a later publication without a new PUBACK.
             with self._lock:
                 self._registering -= 1
                 if self._registering == 0:
@@ -317,13 +298,13 @@ class PahoMqttClient:
         if failed:
             handle._mark_failed()
             logger.warning(
-                "publication MQTT refusee immediatement topic=%s", topic
+                "MQTT publication refused immediately topic=%s", topic
             )
         elif confirm_now:
             handle._mark_confirmed()
         return handle
 
-    # -- callbacks Paho ------------------------------------------------------
+    # -- Paho callbacks ------------------------------------------------------
 
     def _on_publish(
         self,
@@ -337,19 +318,18 @@ class PahoMqttClient:
         with self._lock:
             handle = self._pending.pop(mid, None)
             if handle is None:
-                # Aucun handle enregistré pour ce `mid`. Deux cas :
-                # - une publication est en cours d'enregistrement
-                #   (`_registering > 0`) : PUBACK précoce légitime -> on dépose un
-                #   crédit BORNE, que ce `publish()` consommera puis que la
-                #   quiescence purgera ;
-                # - sinon (`_registering == 0`) : ACK orphelin (double PUBACK,
-                #   `mid` inconnu ou obsolète) -> on l'ABANDONNE. Il ne crée
-                #   AUCUN droit de confirmation permanent.
+                # No handle registered for this `mid`. Two cases:
+                # - a publication is being registered (`_registering > 0`): legitimate
+                #   early PUBACK -> deposit a bounded credit, which that `publish()` will
+                #   consume or quiescence will purge;
+                # - otherwise (`_registering == 0`): orphan ACK (duplicate PUBACK, unknown
+                #   or obsolete `mid`) -> drop it. It creates no lasting right to
+                #   confirmation.
                 if self._registering > 0:
                     self._early_acks.add(mid)
                 return
             confirmed_handle = handle
-        # Hors verrou : le handle nous appartient. Confirmation idempotente.
+        # Outside the lock: the handle is ours. Confirmation is idempotent.
         if not (confirmed_handle.confirmed or confirmed_handle.failed):
             confirmed_handle._mark_confirmed()
 
@@ -357,12 +337,12 @@ class PahoMqttClient:
         handler = self._handler
         if handler is None:
             logger.warning(
-                "message MQTT recu sans handler enregistre, ignore topic=%s",
+                "MQTT message received with no registered handler, ignored topic=%s",
                 getattr(message, "topic", "?"),
             )
             return
-        # Payload remis en OCTETS BRUTS : aucun decodage JSON ici. Un payload
-        # binaire non UTF-8 reste des octets.
+        # Payload handed over as raw bytes: no JSON decoding here. A non-UTF-8 binary
+        # payload stays bytes.
         msg = Message(
             topic=message.topic,
             payload=bytes(message.payload),
@@ -373,10 +353,10 @@ class PahoMqttClient:
         try:
             handler(msg)
         except Exception:
-            # Une exception du handler ne doit jamais remonter dans la boucle
-            # Paho : on la journalise, on ne la propage pas.
+            # A handler exception must never propagate into the Paho loop: it is logged,
+            # not re-raised.
             logger.exception(
-                "le handler de message a leve une exception topic=%s", msg.topic
+                "message handler raised an exception topic=%s", msg.topic
             )
 
     def _on_connect(
@@ -391,21 +371,20 @@ class PahoMqttClient:
         with self._lock:
             self._connected = established
         if established:
-            logger.info("connexion MQTT etablie")
+            logger.info("MQTT connection established")
         else:
-            # C11 : un CONNACK en echec n'est JAMAIS une connexion etablie. Le
-            # dire est le seul moyen d'empecher un etat suppose de survivre a un
-            # fait contraire — sans quoi une reussite ulterieure ne serait plus
-            # une transition, et la reprise de presence serait perdue.
-            logger.warning("echec de connexion MQTT reason=%s", reason_code)
-        # Notification HORS VERROU : aucun rappel externe n'est appele sous
-        # verrou, invariant deja pose par ce module.
+            # C11: a failed CONNACK is never an established connection. Reporting it is
+            # the only way to stop an assumed state from outliving a contrary fact;
+            # otherwise a later success would no longer be a transition, and presence
+            # recovery would be lost.
+            logger.warning("MQTT connection failed reason=%s", reason_code)
+        # Notify outside the lock: no external callback is called under the lock, an
+        # invariant of this module.
         self._emit_line(established)
         if established:
-            # W0 §9 : la restauration vient APRES la notification de presence.
-            # Cet ordre est normatif — la notification n'echoue pas, la
-            # restauration le peut : C11 ne doit jamais dependre de W0. Un
-            # CONNACK en echec ne restaure rien (W0 §8).
+            # W0 §9: restoration comes after the presence notification. This order is
+            # normative: the notification does not fail, whereas restoration can, and
+            # C11 must never depend on W0. A failed CONNACK restores nothing (W0 §8).
             self._restore_subscriptions()
 
     def _on_disconnect(
@@ -416,39 +395,38 @@ class PahoMqttClient:
         reason_code: object = None,
         properties: object = None,
     ) -> None:
-        # Une deconnexion est exposee honnetement, jamais masquee.
+        # A disconnection is reported honestly, never masked.
         with self._lock:
             self._connected = False
-        logger.warning("deconnexion MQTT reason=%s", reason_code)
+        logger.warning("MQTT disconnected reason=%s", reason_code)
         self._emit_line(False)
 
     def _emit_line(self, connected: bool) -> None:
-        """Transmet une transition au rappel enregistre, sans jamais laisser filer.
+        """Passes a transition to the registered callback, never letting an exception out.
 
-        Une exception du rappel serait relancee par Paho dans sa boucle reseau —
-        `suppress_exceptions` vaut `False` par defaut — et pourrait la rompre.
-        Elle est donc journalisee et absorbee ICI, a la frontiere, ou elle ne
-        peut nuire a personne d'autre.
+        Paho would re-raise a callback exception in its network loop (`suppress_exceptions`
+        defaults to `False`), possibly breaking it. The exception is therefore logged and
+        absorbed here, at the boundary, where it can harm nothing else.
         """
         handler = self._connection_handler
         if handler is None:
             return
         try:
             handler(connected)
-        except Exception:  # large mais non aveugle : journalisee, jamais relancee
-            logger.exception("le handler de connexion a leve connected=%s", connected)
+        except Exception:  # broad but not blind: logged, never re-raised
+            logger.exception("connection handler raised connected=%s", connected)
 
-    # -- entree ---------------------------------------------------------------
+    # -- input ----------------------------------------------------------------
 
     def set_message_handler(self, handler: MessageHandler) -> None:
         self._handler = handler
 
     def set_connection_handler(self, handler: ConnectionHandler) -> None:
-        """Enregistre le rappel de cycle de connexion (C11). Aucun effet de bord.
+        """Registers the connection lifecycle callback (C11). No side effect.
 
-        Enregistrement pur : aucune socket, aucun processus, aucune notification
-        immediate. L'etat courant n'est PAS rejoue vers un rappel qui arrive
-        apres coup — ce serait fabriquer une transition qui n'a pas eu lieu.
+        Pure registration: no socket, no process, no immediate notification. The current state
+        is not replayed to a late-registered callback: that would fabricate a transition that
+        did not take place.
         """
         self._connection_handler = handler
 

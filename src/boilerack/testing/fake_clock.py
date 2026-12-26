@@ -1,8 +1,8 @@
-"""Horloge virtuelle deterministe pour les tests.
+"""Deterministic virtual clock for tests.
 
-Implemente le protocole `boilerack.clock.Clock` sans jamais toucher a l'horloge
-systeme ni attendre reellement. L'UTC mural et le compteur monotone avancent
-ENSEMBLE, uniquement lorsque le test (ou un double) le decide.
+Implements the `boilerack.clock.Clock` protocol without ever touching the system
+clock or really waiting. Wall-clock UTC and the monotonic counter advance
+together, and only when the test (or a double) decides so.
 """
 
 from __future__ import annotations
@@ -14,21 +14,21 @@ from boilerack.clock import check_duration
 
 
 class VirtualClock:
-    """Horloge entierement pilotee par le test.
+    """Clock driven entirely by the test.
 
-    - l'instant initial est fixe a la construction ;
-    - `advance()` fait progresser UTC et monotone du meme increment ;
-    - `sleep()` n'attend pas : il enregistre la duree puis avance le temps ;
-    - toute duree negative, `NaN` ou infinie (avance ou sommeil) est refusee.
+    - the initial instant is set at construction;
+    - `advance()` moves UTC and monotonic forward by the same increment;
+    - `sleep()` does not wait: it records the duration, then advances time;
+    - any negative, `NaN` or infinite duration (advance or sleep) is refused.
     """
 
     def __init__(self, start: datetime, *, monotonic_start: float = 0.0) -> None:
         if start.tzinfo is None:
-            raise ValueError("VirtualClock exige un datetime aware (UTC).")
+            raise ValueError("VirtualClock requires an aware datetime (UTC).")
         origin = float(monotonic_start)
         if not math.isfinite(origin):
             raise ValueError(
-                f"monotonic_start doit etre fini : {monotonic_start!r}"
+                f"monotonic_start must be finite: {monotonic_start!r}"
             )
         self._now = start.astimezone(timezone.utc)
         self._monotonic = origin
@@ -41,22 +41,22 @@ class VirtualClock:
         return self._monotonic
 
     def advance(self, seconds: float) -> None:
-        """Fait avancer UTC et monotone de `seconds`.
+        """Advance UTC and monotonic by `seconds`.
 
-        Refuse une valeur negative, `NaN` ou infinie : le temps virtuel ne peut
-        ni reculer, ni sauter vers un etat indefini.
+        Refuses a negative, `NaN` or infinite value: virtual time can neither go
+        backwards nor jump to an undefined state.
         """
         delta = check_duration(seconds, op="advance()")
         self._now = self._now + timedelta(seconds=delta)
         self._monotonic += delta
 
     def sleep(self, seconds: float) -> None:
-        """Simule un sommeil : enregistre la duree et avance le temps, sans attendre."""
+        """Simulate a sleep: record the duration and advance time, without waiting."""
         delta = check_duration(seconds, op="sleep()")
         self._sleeps.append(delta)
         self.advance(delta)
 
     @property
     def sleeps(self) -> tuple[float, ...]:
-        """Historique, dans l'ordre, des durees passees a `sleep()`."""
+        """Ordered history of the durations passed to `sleep()`."""
         return tuple(self._sleeps)

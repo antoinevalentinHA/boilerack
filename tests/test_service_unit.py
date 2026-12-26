@@ -406,7 +406,7 @@ def test_script_installe_configuration_absente(boilerack_installe, tmp_path) -> 
         capture_output=True, text=True, timeout=120,
     )
     assert proc.returncode == CODE_CONFIGURATION
-    assert "configuration invalide" in proc.stderr
+    assert "invalid configuration" in proc.stderr
     assert "Traceback" not in proc.stderr
 
 

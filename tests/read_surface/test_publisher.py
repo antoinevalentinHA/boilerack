@@ -200,7 +200,7 @@ def test_echec_de_connexion_remonte_et_ne_publie_rien() -> None:
     assert client.publications == ()
     assert client.connection_events == ()
     assert p.started is False
-    with pytest.raises(RuntimeError, match="sans start"):
+    with pytest.raises(RuntimeError, match="without a prior start"):
         p.stop()
 
 
@@ -516,13 +516,13 @@ def test_arret_possible_apres_un_demarrage_partiellement_echoue() -> None:
 def test_double_start_refuse() -> None:
     p, _ = _publieur()
     p.start()
-    with pytest.raises(RuntimeError, match="deja ete appele"):
+    with pytest.raises(RuntimeError, match="already been called"):
         p.start()
 
 
 def test_stop_avant_start_refuse() -> None:
     p, _ = _publieur()
-    with pytest.raises(RuntimeError, match="sans start"):
+    with pytest.raises(RuntimeError, match="without a prior start"):
         p.stop()
 
 
@@ -530,7 +530,7 @@ def test_double_stop_refuse() -> None:
     p, _ = _publieur()
     p.start()
     p.stop()
-    with pytest.raises(RuntimeError, match="sans start"):
+    with pytest.raises(RuntimeError, match="without a prior start"):
         p.stop()
 
 
@@ -756,14 +756,14 @@ def test_heartbeat_desactive_absent_de_toute_publication() -> None:
 
 def test_due_at_refuse_avant_start() -> None:
     p, _ = _publieur(reader=_Lecteur())
-    with pytest.raises(RuntimeError, match="sans start"):
+    with pytest.raises(RuntimeError, match="without a prior start"):
         p.due_at()
 
 
 def test_run_due_refuse_avant_start() -> None:
     r = _Lecteur()
     p, _ = _publieur(reader=r)
-    with pytest.raises(RuntimeError, match="sans start"):
+    with pytest.raises(RuntimeError, match="without a prior start"):
         p.run_due()
     assert r.appels == []
 
@@ -1350,7 +1350,7 @@ def test_mesures_deja_traitees_restent_projetees_apres_exception() -> None:
 
 def test_aucun_lecteur_injecte_refuse_toute_lecture() -> None:
     p, _, _ = _demarre(reader=None)
-    with pytest.raises(RuntimeError, match="aucun lecteur injecte"):
+    with pytest.raises(RuntimeError, match="no reader injected"):
         p.run_due()
 
 
@@ -1373,7 +1373,7 @@ def test_redemarrage_reinitialise_les_echeances_sans_toucher_l_etat() -> None:
 def test_due_at_refuse_apres_stop() -> None:
     p, _, _ = _demarre(reader=_Lecteur())
     p.stop()
-    with pytest.raises(RuntimeError, match="sans start"):
+    with pytest.raises(RuntimeError, match="without a prior start"):
         p.due_at()
 
 
@@ -1391,7 +1391,7 @@ def test_aucun_lecteur_appele_avant_start() -> None:
 
 def test_snapshot_period_superieure_au_plus_petit_fresh_max_refusee() -> None:
     """§7.4 : « **MUST** etre inferieure ou egale au plus petit `fresh_max` »."""
-    with pytest.raises(ValueError, match="plus petit fresh_max_s"):
+    with pytest.raises(ValueError, match="smallest fresh_max_s"):
         ReadSurfacePublisher(
             mqtt=FakeMqttClient(),
             clock=_clock(),

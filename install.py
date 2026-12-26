@@ -1,44 +1,43 @@
-"""Installateur Boilerack (lots C13-B1, C13-B2 et C13-B3-b).
+"""Boilerack installer (lots C13-B1, C13-B2 and C13-B3-b).
 
-Implemente `docs/design/c13-installation-contract.md` : le noyau de surete
-— preconditions, classification de racine, refus avant tout effet — et les
-effets contractes de l'installation et de la desinstallation.
+Implements `docs/design/c13-installation-contract.md`: the safety core
+(preconditions, root classification, refusal before any effect) and the
+contracted effects of installing and uninstalling.
 
-POURQUOI CE FICHIER EST A LA RACINE DU DEPOT
-    Sur la cible, il s'execute AVANT que le venv existe (contrat §21) : depuis un
-    checkout nu, `src/boilerack/` n'est pas importable sans manipuler
-    `sys.path`. A la racine, il se lance par `python install.py`, sans artifice.
-    Il reste ainsi hors du paquet, donc hors de la wheel — `[tool.hatch.build]`
-    ne prend que `src/boilerack` — et hors du graphe d'import du runtime, ce qui
-    rend la propriete P14 STRUCTURELLE plutot que surveillee.
+WHY THIS FILE LIVES AT THE REPOSITORY ROOT
+    On the target it runs BEFORE the venv exists (contract §21): from a bare
+    checkout, `src/boilerack/` cannot be imported without tampering with
+    `sys.path`. At the root it is simply run as `python install.py`. It also
+    stays out of the package, hence out of the wheel (`[tool.hatch.build]` only
+    takes `src/boilerack`), and out of the runtime import graph, which makes
+    property P14 structural rather than something to police.
 
-BIBLIOTHEQUE STANDARD UNIQUEMENT
-    Contrainte du contrat §21, et elle n'est pas esthetique : sur la cible,
-    aucune dependance n'est installable avant que ce module ait fini son travail.
+STANDARD LIBRARY ONLY
+    Required by contract §21: on the target, no dependency can be installed
+    before this module has finished its work.
 
-AUCUN `systemctl`, DANS AUCUN MODE
-    `subprocess` est importe pour une seule raison : lancer le `pip` DU VENV que
-    l'installateur vient de creer. Aucune autre commande n'est lancee. Les
-    commandes systemd sont des DONNEES restituees a l'humain, jamais executees.
-    Contrat §13.
+NO `systemctl`, IN ANY MODE
+    `subprocess` serves two purposes: running the `pip` of the venv the installer
+    has just created and, in real mode only, `groupadd` / `useradd` (contract
+    §8.3bis). systemd commands are data returned to the human, never executed.
+    Contract §13.
 
-COUTURES
-    DEUX COLLABORATEURS injectables — `build_venv` et `apply_acts` —,
-    plus quelques PREDICATS ET VALEURS substituables qui servent uniquement a
-    eprouver des refus : `_default_system_root`, `_is_writable`,
-    `_is_real_admin`, `_resolve_nologin_shell`, `_identity_exists`, et
-    la version de Python passee a `installer`. Les deux premiers remplacent un
-    travail ; les autres ne repondent qu'a une question. Sans eux, la suite ne
-    pourrait ni s'executer hors ligne, ni eprouver le mode reel sans creer
-    d'utilisateur sur la machine de developpement. Aucun n'a de hierarchie, de
-    registre ni de strategie.
+SEAMS
+    Two injectable collaborators, `build_venv` and `apply_acts`, plus a few
+    replaceable predicates and values that exist only to test refusals:
+    `_default_system_root`, `_is_writable`, `_is_real_admin`,
+    `_resolve_nologin_shell`, `_identity_exists`, and the Python version passed
+    to `install`. The first two replace work; the others only answer a question.
+    Without them the suite could neither run offline nor exercise real mode
+    without creating a user on the development machine. There is no hierarchy,
+    registry or strategy behind any of them.
 
-`main` REND UN ENTIER
-    Comme la CLI du runtime, dont ce module reprend la grille de codes sans
-    importer la moindre logique metier. Nuances identiques et assumees :
-    l'analyseur d'arguments leve `SystemExit` pour une option invalide (`2`) et
-    pour `--help` (`0`) ; et une panne SURVENUE APRES les preconditions n'est pas
-    traduite — elle remonte avec sa trace, et Python en fait un `1`.
+`main` RETURNS AN INTEGER
+    Like the runtime CLI, whose exit codes this module reuses without importing
+    any business logic. The same caveats apply: the argument parser raises
+    `SystemExit` for an invalid option (`2`) and for `--help` (`0`); and a
+    failure occurring after the preconditions is not translated: it propagates
+    with its traceback, and Python turns it into a `1`.
 """
 
 from __future__ import annotations
@@ -95,29 +94,29 @@ __all__ = [
 
 _PROG: Final = "install.py"
 
-#: Grille reprise de la CLI du runtime (contrat §16), pas reinventee.
+#: Exit codes shared with the runtime CLI (contract §16).
 CODE_SUCCESS: Final = 0
 CODE_FAILURE: Final = 1
 CODE_REFUSED: Final = 2
 
-#: PC3. Le contrat parle de l'interpreteur qui creera le venv : c'est celui qui
-#: execute ce module.
+#: PC3. The contract refers to the interpreter that will create the venv, which is
+#: the one running this module.
 MINIMUM_PYTHON: Final = (3, 11)
 
-#: PC4, liste FERMEE. Le contrat en nomme trois, ni plus ni moins ; en exiger
-#: davantage serait durcir une precondition contractee.
+#: PC4, CLOSED list. The contract names exactly three files; requiring more would
+#: tighten a contracted precondition.
 REQUIRED_CHECKOUT_FILES: Final = (
     "pyproject.toml",
     "systemd/boilerack.service",
     "docs/boilerack.example.toml",
 )
 
-#: Sources de copie dans le checkout (contrat §8.4).
+#: Copy sources in the checkout (contract §8.4).
 UNIT_SOURCE: Final = "systemd/boilerack.service"
 CONFIG_SOURCE: Final = "docs/boilerack.example.toml"
 
-#: Emplacements du contrat §7, RELATIFS a la racine. Les chemins absolus de C12
-#: sont obtenus en prenant la racine `/`.
+#: Locations from contract §7, RELATIVE to the root. The absolute paths of C12 are
+#: obtained by taking `/` as the root.
 OPT_PATH: Final = "opt/boilerack"
 VENV_PATH: Final = "opt/boilerack/venv"
 COMMAND_PATH: Final = "opt/boilerack/venv/bin/boilerack"
@@ -127,14 +126,14 @@ SECRET_PATH: Final = "etc/boilerack/boilerack.env"
 UNIT_DIR_PATH: Final = "etc/systemd/system"
 UNIT_PATH: Final = "etc/systemd/system/boilerack.service"
 
-#: Contrat §8.3 etape 3. Le venv n'y figure pas : il est cree a l'etape 8.
+#: Contract §8.3 step 3. The venv is not listed: it is created at step 8.
 DIRECTORIES_OUTSIDE_VENV: Final = (OPT_PATH, ETC_PATH, UNIT_DIR_PATH)
 
-#: Identite dediee et non privilegiee (C12 §4.2, contrat §8.2).
+#: Dedicated, unprivileged identity (C12 §4.2, contract §8.2).
 USER: Final = "boilerack"
 GROUP: Final = "boilerack"
 
-#: Contrat §7.3, groupe A : pose AVANT l'etape venv.
+#: Contract §7.3, group A: applied BEFORE the venv step.
 METADATA_GROUP_A: Final = (
     (OPT_PATH, "root:root", "0755"),
     (ETC_PATH, "root:boilerack", "0750"),
@@ -143,26 +142,26 @@ METADATA_GROUP_A: Final = (
     (UNIT_PATH, "root:root", "0644"),
 )
 
-#: Contrat §7.3, groupe B : pose APRES la creation reussie du venv.
+#: Contract §7.3, group B: applied AFTER the venv has been created successfully.
 #:
-#: C12 §4.1 exprime le besoin en toutes lettres — « lecture pour tous » et
-#: « executable » — sous une colonne qu'il intitule « Mode indicatif ». C13 §7.2
-#: en fixe la traduction numerique : `0755` pour les deux, propriete `root`. Le
-#: GROUP reste volontairement non fixe, C12 ne nommant que `root` ici.
+#: C12 §4.1 states the need in words ("readable by all" and "executable") under a
+#: column titled "Indicative mode". C13 §7.2 fixes the numeric translation: `0755`
+#: for both, owned by `root`. The group is deliberately left unset, since C12 only
+#: names `root` here.
 METADATA_GROUP_B: Final = (
     (VENV_PATH, "root", "0755"),
     (COMMAND_PATH, "root", "0755"),
 )
 
-#: Contrat §8.3ter. Fixe pour la SEULE duree de l'etape venv, puis restaure.
+#: Contract §8.3ter. Set only for the duration of the venv step, then restored.
 VENV_STEP_UMASK: Final = 0o022
 
-#: Valeur portee par l'acte `utilisateur` lorsque aucune resolution n'a eu lieu,
-#: c'est-a-dire en mode synthetique, ou PC8 n'est pas evaluee.
-SHELL_UNRESOLVED: Final = "non resolu"
+#: Value carried by the `user` act when no resolution took place, i.e. in synthetic
+#: mode, where PC8 is not evaluated.
+SHELL_UNRESOLVED: Final = "unresolved"
 
-#: Actes humains restants, contrat §8.2 et §13.1. `daemon-reload` est PREMIER :
-#: l'unite fraichement deposee doit etre relue avant toute activation.
+#: Remaining human steps, contract §8.2 and §13.1. `daemon-reload` comes FIRST: the
+#: freshly deposited unit must be reread before any enablement.
 HUMAN_STEPS_INSTALL: Final = (
     "systemctl daemon-reload",
     "systemctl enable boilerack.service",
@@ -170,51 +169,51 @@ HUMAN_STEPS_INSTALL: Final = (
 )
 HUMAN_STEPS_UNINSTALL: Final = ("systemctl daemon-reload",)
 
-#: Contrat §12.3. Relatif a la racine, comme tous les emplacements de §7.
+#: Contract §12.3. Relative to the root, like every location in §7.
 ENABLE_LINK_PATH: Final = (
     "etc/systemd/system/multi-user.target.wants/boilerack.service"
 )
 
-#: Commande humaine a indiquer lorsque la garde de §12.3 refuse.
+#: Command to suggest to the human when the guard of §12.3 refuses.
 _DISABLE_COMMAND: Final = "systemctl disable --now boilerack.service"
 
-#: Modele du fichier d'environnement, INLINE et non versionne (contrat §10.1,
-#: clause 6). Il ne definit AUCUNE variable : la seule ligne qui nomme le secret
-#: est un commentaire, sans valeur. Contrat §10.1, clauses 2, 3 et 4.
+#: Environment file template, INLINE and not versioned (contract §10.1, clause 6).
+#: It defines NO variable: the only line naming the secret is a comment, without a
+#: value. Contract §10.1, clauses 2, 3 and 4.
 ENVIRONMENT_TEMPLATE: Final = """\
-# Environnement d'exploitation Boilerack.
+# Boilerack runtime environment.
 #
-# Ce fichier est ATTENDU par l'unite systemd : son absence empeche le
-# demarrage (voir docs/design/c12-service-contract.md, §6).
+# The systemd unit REQUIRES this file: without it, the service does not
+# start (see docs/design/c12-service-contract.md, §6).
 #
-# Il ne definit AUCUNE variable par defaut, et son CONTENU n'est JAMAIS
-# ecrase par une reinstallation.
+# It defines NO variable by default, and its CONTENT is NEVER overwritten
+# by a reinstallation.
 #
-# Si le broker MQTT exige un mot de passe, decommentez la ligne suivante et
-# renseignez-la. Sinon, laissez-la telle quelle : la variable est
-# optionnelle, c'est le fichier qui est obligatoire.
+# If the MQTT broker requires a password, uncomment the following line and
+# fill it in. Otherwise leave it as is: the variable is optional, the file
+# is mandatory.
 #
 # BOILERACK_MQTT_PASSWORD=
 """
 
 
 class PreconditionRefused(Exception):
-    """Precondition non remplie : refus AVANT TOUT EFFET.
+    """Unmet precondition: refusal BEFORE ANY EFFECT.
 
-    Une seule categorie, sans hierarchie : l'appelant n'a qu'une decision a
-    prendre — presenter un message nomme et rendre `CODE_REFUSED`. Elle ne doit
-    jamais envelopper une panne survenue APRES le debut des effets ; une telle
-    panne remonte telle quelle et devient un `1`.
+    A single category, no hierarchy: the caller has only one decision to make,
+    which is to show a named message and return `CODE_REFUSED`. It must never
+    wrap a failure occurring after effects have begun; such a failure propagates
+    as is and becomes a `1`.
     """
 
 
 @dataclass(frozen=True)
 class SystemAct:
-    """Acte privilegie, execute en mode reel et DECLARE en mode synthetique.
+    """Privileged act, executed in real mode and only declared in synthetic mode.
 
-    Trois champs, aucune hierarchie, aucun executant embarque : le contrat §8.2
-    demande que ces actes soient « observables, inspectables, non executes », pas
-    qu'ils sachent s'appliquer eux-memes.
+    Three fields, no hierarchy, no embedded executor: contract §8.2 requires
+    these acts to be "observable, inspectable, not executed", not to know how to
+    apply themselves.
     """
 
     kind: str
@@ -224,11 +223,11 @@ class SystemAct:
 
 @dataclass(frozen=True)
 class Root:
-    """Root classee, telle que la contracte §8.1bis.
+    """Classified root, as contracted by §8.1bis.
 
-    `fournie` est ce que l'operateur a ecrit ; `resolue` est ce qui a ete
-    resolu ; `is_system_root` est le resultat de la comparaison d'IDENTITE
-    de repertoire — jamais d'une comparaison de chaines.
+    `given` is what the operator wrote; `resolved` is what it resolved to;
+    `is_system_root` is the result of comparing directory IDENTITY, never of
+    comparing strings.
     """
 
     given: Path
@@ -238,7 +237,7 @@ class Root:
 
 @dataclass(frozen=True)
 class Outcome:
-    """Issue d'une operation. Les deux listes du contrat §8.2 y sont restituees."""
+    """Outcome of an operation. Carries both lists required by contract §8.2."""
 
     code: int
     root: Root
@@ -248,44 +247,43 @@ class Outcome:
 
 
 # ---------------------------------------------------------------------------
-# Primitives de systeme de fichiers
+# Filesystem primitives
 # ---------------------------------------------------------------------------
 
 
 def entry_exists(path: Path | str) -> bool:
-    """Vrai si une entree existe a ce chemin, LIEN SYMBOLIQUE PENDANT COMPRIS.
+    """True if an entry exists at this path, DANGLING SYMLINKS INCLUDED.
 
-    `Path.exists()` suit le lien et rend `False` sur un lien pendant. La garde
-    du contrat §12.3 laisserait alors passer exactement le cas qu'elle doit
-    arreter : un lien d'activation dont la cible a deja disparu reste une entree
-    que systemd lira au prochain amorcage.
+    `Path.exists()` follows the link and returns `False` for a dangling one. The
+    guard of contract §12.3 would then let through exactly the case it must stop:
+    an enablement link whose target is already gone is still an entry systemd
+    will read at the next boot.
     """
     return os.path.lexists(path)
 
 
 def _default_system_root() -> Path:
-    """Root du systeme de fichiers de la machine courante.
+    """Filesystem root of the current machine.
 
-    COUTURE PRIVEE : les tests peuvent substituer une racine de reference pour
-    prouver la classification sans jamais toucher a la vraie. Elle n'est
-    accessible par AUCUNE option de ligne de commande, AUCUNE variable
-    d'environnement et AUCUNE cle de configuration — voir `build_parser`.
+    PRIVATE SEAM: tests may substitute a reference root to prove the
+    classification without ever touching the real one. No command-line option,
+    environment variable or configuration key gives access to it; see
+    `build_parser`.
     """
     return Path(os.sep)
 
 
 def classify_root(root: Path | str, system_root: Path | None = None) -> Root:
-    """Classe une racine selon le contrat §8.1bis.
+    """Classify a root according to contract §8.1bis.
 
-    Resolution d'abord — composantes `.` et `..` eliminees, liens symboliques
-    traverses —, puis comparaison d'IDENTITE du repertoire designe. Une
-    comparaison de chaines classerait « synthetiques » des representations qui
-    designent pourtant la racine du systeme, et rouvrirait le defaut que cette
-    clause ferme.
+    Resolve first (`.` and `..` components eliminated, symlinks followed), then
+    compare the IDENTITY of the designated directory. Comparing strings would
+    classify as synthetic some spellings that do designate the system root, and
+    would reopen the defect this clause closes.
 
-    Une racine INEXISTANTE ne designe pas la racine du systeme : celle-ci existe
-    toujours. Ce n'est pas un repli silencieux mais la seule reponse vraie ; la
-    precondition PC5 refusera ensuite cette racine pour son inexistence.
+    A NONEXISTENT root does not designate the system root, which always exists.
+    This is not a silent fallback but the only true answer; precondition PC5 will
+    then refuse that root because it does not exist.
     """
     if system_root is None:
         system_root = _default_system_root()
@@ -299,110 +297,109 @@ def classify_root(root: Path | str, system_root: Path | None = None) -> Root:
 
 
 # ---------------------------------------------------------------------------
-# Preconditions — contrat §5, evaluees AVANT TOUT EFFET
+# Preconditions: contract §5, evaluated BEFORE ANY EFFECT
 # ---------------------------------------------------------------------------
 
 
 def _check_python_version(version: tuple[int, ...] | None = None) -> None:
     """PC3.
 
-    `version` est injectable UNIQUEMENT pour que la suite puisse exercer le refus
-    depuis un interpreteur qui, par construction, satisfait deja la borne.
-    **Cela ne prouve rien d'une execution reelle sous un interpreteur ancien** —
-    le contrat conserve cette inconnue en §5, et rien ici ne la leve.
+    `version` is injectable only so that the suite can exercise the refusal from
+    an interpreter that necessarily satisfies the bound already. This proves
+    nothing about an actual run under an older interpreter: contract §5 keeps
+    that as an unknown, and nothing here resolves it.
     """
     current_version = tuple(sys.version_info[:2]) if version is None else tuple(version[:2])
     if current_version < MINIMUM_PYTHON:
         expected_version = ".".join(str(n) for n in MINIMUM_PYTHON)
         found_version = ".".join(str(n) for n in current_version)
         raise PreconditionRefused(
-            f"PC3 : Python {expected_version} ou superieur est requis, trouve {found_version}"
+            f"PC3: Python {expected_version} or later is required, found {found_version}"
         )
 
 
 def _check_combination(root: Root, acts_allowed: bool) -> None:
-    """PC2. Deux combinaisons admises, toutes les autres refusees."""
+    """PC2. Two combinations are allowed, all others are refused."""
     if root.is_system_root and not acts_allowed:
         raise PreconditionRefused(
-            "PC2 : la racine designe la racine du systeme ; les actes systeme "
-            "doivent alors etre explicitement autorises (--allow-system-acts)"
+            "PC2: the root designates the system root; system acts must then be "
+            "explicitly allowed (--allow-system-acts)"
         )
     if not root.is_system_root and acts_allowed:
         raise PreconditionRefused(
-            "PC2 : la racine ne designe pas la racine du systeme ; les actes "
-            "systeme ne peuvent pas etre autorises sur une racine synthetique"
+            "PC2: the root does not designate the system root; system acts "
+            "cannot be allowed on a synthetic root"
         )
 
 
 def _check_checkout(checkout: Path) -> None:
-    """PC4. Les trois fichiers du contrat, ni plus ni moins."""
+    """PC4. The three files of the contract, no more and no less."""
     if not checkout.is_dir():
-        raise PreconditionRefused(f"PC4 : checkout introuvable : {checkout}")
+        raise PreconditionRefused(f"PC4: checkout not found: {checkout}")
     missing_files = [
         name for name in REQUIRED_CHECKOUT_FILES if not (checkout / name).is_file()
     ]
     if missing_files:
         raise PreconditionRefused(
-            f"PC4 : checkout incomplet, fichier(s) absent(s) : {', '.join(missing_files)}"
+            f"PC4: incomplete checkout, missing file(s): {', '.join(missing_files)}"
         )
 
 
 def _is_writable(path: Path) -> bool:
-    """Couture minimale : les tests substituent ce predicat.
+    """Minimal seam: tests replace this predicate.
 
-    `os.access` ne rend pas un verdict fiable sous Windows, ou les droits ne se
-    modelisent pas comme un bit d'ecriture POSIX. Fabriquer un repertoire
-    reellement non inscriptible pour eprouver PC5 serait donc soit impossible,
-    soit une simulation deguisee. Substituer ce PREDICAT expose exactement ce que
-    le test veut eprouver — le refus et son absence d'effet — sans pretendre
-    reproduire une permission POSIX.
+    `os.access` gives no reliable verdict on Windows, where permissions do not
+    map to a POSIX write bit. Building a genuinely unwritable directory to test
+    PC5 would therefore be either impossible or a simulation in disguise.
+    Replacing this predicate exposes exactly what the test is about (the refusal
+    and its lack of effects) without pretending to reproduce a POSIX permission.
     """
     return os.access(path, os.W_OK)
 
 
 def _check_usable_root(root: Root) -> None:
-    """PC5. La racine designee existe et est inscriptible."""
+    """PC5. The designated root exists and is writable."""
     if not root.resolved.is_dir():
-        raise PreconditionRefused(f"PC5 : racine introuvable : {root.resolved}")
+        raise PreconditionRefused(f"PC5: root not found: {root.resolved}")
     if not _is_writable(root.resolved):
-        raise PreconditionRefused(f"PC5 : racine non inscriptible : {root.resolved}")
+        raise PreconditionRefused(f"PC5: root is not writable: {root.resolved}")
 
 
 def _is_real_admin() -> bool:
-    """Couture minimale : les tests substituent ce predicat.
+    """Minimal seam: tests replace this predicate.
 
-    Le contrat §5 retient `euid == 0` parce qu'il est deterministe et
-    verifiable ; modeliser les capacites, un LSM ou `sudo` serait inverifiable
-    hors terrain. `os.geteuid` n'existe pas hors POSIX : ailleurs, le mode reel
-    n'a pas de sens et le predicat est faux.
+    Contract §5 settles on `euid == 0` because it is deterministic and
+    verifiable; modelling capabilities, an LSM or `sudo` could not be verified
+    off target. `os.geteuid` does not exist outside POSIX: there, real mode is
+    meaningless and the predicate is false.
     """
     geteuid = getattr(os, "geteuid", None)
     return geteuid is not None and geteuid() == 0
 
 
 def _check_privileges() -> None:
-    """PC6. Mode reel seulement, evaluee AVANT TOUT EFFET."""
+    """PC6. Real mode only, evaluated BEFORE ANY EFFECT."""
     if not _is_real_admin():
         raise PreconditionRefused(
-            "PC6 : privileges d'administration requis en mode reel "
-            "(euid 0 sur POSIX)"
+            "PC6: administrator privileges are required in real mode "
+            "(euid 0 on POSIX)"
         )
 
 
-#: Repertoires ou `nologin` reside habituellement sans figurer dans le `PATH`
-#: d'un processus non interactif. Ce sont des INDICES DE RECHERCHE, jamais une
-#: autorite : ce qui compte est le resultat de la resolution, et son absence
-#: fait refuser. Le contrat n'inscrit aucun chemin absolu comme norme.
+#: Directories where `nologin` usually lives without being in the `PATH` of a
+#: non-interactive process. These are SEARCH HINTS, never an authority: what counts
+#: is the result of the resolution, and finding nothing causes a refusal. The
+#: contract sets no absolute path as a norm.
 _SHELL_SEARCH_HINTS: Final = ("/usr/sbin", "/sbin")
 
 
 def _resolve_nologin_shell() -> str | None:
-    """PC8. Resout l'executable rendant le compte non connectable.
+    """PC8. Resolve the executable that makes the account unable to log in.
 
-    Strategie, volontairement la plus petite possible : chercher `nologin` dans
-    le `PATH`, puis, a defaut, dans le `PATH` complete des deux repertoires
-    d'indices ci-dessus. Aucune liste de distributions, aucun chemin absolu
-    retenu d'avance : si rien n'est trouve, la precondition refuse.
+    Deliberately the smallest possible strategy: look for `nologin` in `PATH`,
+    then, failing that, in `PATH` extended with the two hint directories above.
+    No list of distributions, no absolute path settled in advance: if nothing is
+    found, the precondition refuses.
     """
     found = shutil.which("nologin")
     if found is not None:
@@ -414,55 +411,53 @@ def _resolve_nologin_shell() -> str | None:
 
 
 def _check_nologin_account() -> str:
-    """PC8. Mode reel seulement, evaluee AVANT TOUT EFFET.
+    """PC8. Real mode only, evaluated BEFORE ANY EFFECT.
 
-    Rend le chemin resolu, que l'appelant transporte jusqu'a la creation du
-    compte : il n'y a **qu'une seule resolution**, et aucune recherche
-    divergente plus tard.
+    Returns the resolved path, which the caller carries through to account
+    creation: resolution happens only once, so no later lookup can diverge.
     """
     shell = _resolve_nologin_shell()
     if shell is None:
         raise PreconditionRefused(
-            "PC8 : aucun executable `nologin` resolvable sur la cible ; le "
-            "compte ne pourrait pas etre rendu non connectable"
+            "PC8: no `nologin` executable could be resolved on the target; the "
+            "account could not be barred from logging in"
         )
     return shell
 
 
 def _check_destructive_target(target: Path, root: Path) -> None:
-    """Garde destructive du contrat §8.3quater.
+    """Destructive guard of contract §8.3quater.
 
-    La cible resolue doit etre un descendant **strict** de la racine resolue.
-    L'egalite est exclue : aucune cible destructive contractee n'est la racine,
-    et l'admettre autoriserait sa suppression.
+    The resolved target must be a STRICT descendant of the resolved root.
+    Equality is excluded: no contracted destructive target is the root itself,
+    and allowing it would permit deleting the root.
 
-    La resolution suit les liens symboliques, y compris ceux des composantes
-    intermediaires : c'est precisement le cas que cette garde ferme, un
-    `<racine>/opt/boilerack` symbolique faisant porter la suppression hors de la
-    racine.
+    Resolution follows symlinks, including those in intermediate components.
+    That is precisely the case this guard closes: a symlinked
+    `<root>/opt/boilerack` would make the deletion act outside the root.
     """
     resolved = Path(target).resolve()
     if root not in resolved.parents:
         raise PreconditionRefused(
-            f"suppression refusee : {resolved} n'est pas sous la racine {root}"
+            f"deletion refused: {resolved} is not under root {root}"
         )
 
 
 # ---------------------------------------------------------------------------
-# Coutures : construction du venv, application des actes systeme
+# Seams: building the venv, applying system acts
 # ---------------------------------------------------------------------------
 
 
 def build_venv_real(venv: Path, checkout: Path) -> None:
-    """Cree le venv puis y installe Boilerack depuis le checkout.
+    """Create the venv, then install Boilerack into it from the checkout.
 
-    **CETTE ETAPE N'EST PAS HORS LIGNE.** `pip` recupere le moteur de
-    construction declare — `hatchling` — et la dependance d'execution depuis un
-    index si elle ne sont pas deja disponibles. Le contrat le dit en §15.2, et
-    la fixture C12 avait deja mesure ce fait.
+    THIS STEP IS NOT OFFLINE. `pip` fetches the declared build backend
+    (`hatchling`) and the runtime dependency from an index if they are not
+    already available. Contract §15.2 says so, and the C12 fixture had already
+    measured it.
 
-    Le seul processus lance est le `python` DU VENV que cette fonction vient de
-    creer. Aucun `systemctl`, aucun `useradd`, aucune autre commande.
+    The only process launched is the `python` of the venv this function has just
+    created. No `systemctl`, no `useradd`, no other command.
     """
     _venv_stdlib.create(venv, with_pip=True, clear=True)
     bin_dir = "Scripts" if os.name == "nt" else "bin"
@@ -476,11 +471,11 @@ def build_venv_real(venv: Path, checkout: Path) -> None:
 
 
 def _identity_exists(kind: str, name: str) -> bool:
-    """Couture minimale : les tests substituent ce predicat.
+    """Minimal seam: tests replace this predicate.
 
-    Le contrat §8.3bis dit « cree si absent » : constater l'absence est donc un
-    acte a part entiere. `grp` et `pwd` sont POSIX ; hors POSIX le mode reel n'a
-    pas de sens et la question ne se pose pas.
+    Contract §8.3bis says "created if absent", so establishing absence is a step
+    in its own right. `grp` and `pwd` are POSIX; outside POSIX, real mode is
+    meaningless and the question does not arise.
     """
     if kind == "group":
         import grp
@@ -500,19 +495,19 @@ def _identity_exists(kind: str, name: str) -> bool:
 
 
 def _apply_real_acts(acts: Sequence[SystemAct], root: Path) -> None:
-    """Applique les actes systeme. MODE REEL UNIQUEMENT.
+    """Apply the system acts. REAL MODE ONLY.
 
-    Fonction volontairement mince. Contrat §20 : le comportement d'un `useradd`
-    reel, d'un `chown` reel et des modes reels appartient a la qualification
-    terrain ; ce qui est eprouvable ici est la DECISION — appeler ou non, avec
-    quels arguments, et propager l'echec.
+    Deliberately thin. Contract §20: the behaviour of a real `useradd`, a real
+    `chown` and real modes belongs to field qualification; what can be tested
+    here is the DECISION, i.e. whether to call, with which arguments, and
+    propagating failure.
 
-    L'identite n'est creee que si elle est **absente** (§8.3bis), et une creation
-    necessaire qui echoue leve : `check=True`, sans capture, pour que le
-    diagnostic de la commande atteigne l'operateur. Aucun echec n'est avale.
+    The identity is created only if it is absent (§8.3bis), and a required
+    creation that fails raises: `check=True`, without capture, so that the
+    command's own diagnostics reach the operator. No failure is swallowed.
 
-    Le **shell** du compte est celui que PC8 a resolu, transporte par la valeur
-    de l'acte : il n'y a **aucune seconde resolution**.
+    The account's shell is the one resolved by PC8, carried by the act's value:
+    there is no second resolution.
     """
     for act in acts:
         if act.kind == "group":
@@ -530,11 +525,11 @@ def _apply_real_acts(acts: Sequence[SystemAct], root: Path) -> None:
         elif act.kind == "mode":
             os.chmod(root / act.target, int(act.value, 8))
         else:
-            raise ValueError(f"genre d'acte inconnu : {act.kind!r}")
+            raise ValueError(f"unknown act kind: {act.kind!r}")
 
 
 def _split_owner(value: str) -> tuple[str, str | None]:
-    """Decoupe `user` ou `user:group`."""
+    """Split `user` or `user:group`."""
     if ":" in value:
         user, group = value.split(":", 1)
         return user, group
@@ -542,12 +537,12 @@ def _split_owner(value: str) -> tuple[str, str | None]:
 
 
 # ---------------------------------------------------------------------------
-# Effets
+# Effects
 # ---------------------------------------------------------------------------
 
 
 def _metadata_acts(table: Sequence[tuple[str, str, str]]) -> list[SystemAct]:
-    """Traduit une table de §7 en actes, proprietaire d'abord puis mode."""
+    """Turn a §7 table into acts, owner first and then mode."""
     acts: list[SystemAct] = []
     for target, owner, mode in table:
         acts.append(SystemAct(kind="owner", target=target, value=owner))
@@ -564,23 +559,22 @@ def install(
     apply_acts: Callable[[Sequence[SystemAct], Path], None] | None = None,
     python_version: tuple[int, ...] | None = None,
 ) -> Outcome:
-    """Installe Boilerack sous `racine`, dans l'ordre exact du contrat §8.3.
+    """Install Boilerack under `root`, in the exact order of contract §8.3.
 
-    Toutes les preconditions passent AVANT le moindre effet. Ensuite seulement,
-    et dans cet ordre : identite, repertoires hors venv, configuration si
-    absente, secret si absent, unite, metadonnees du groupe A, **venv detruit
-    puis recree**, metadonnees du groupe B, restitution.
+    All preconditions are checked BEFORE the first effect. Only then, and in this
+    order: identity, directories outside the venv, configuration if absent,
+    secret if absent, unit, group A metadata, venv destroyed and recreated,
+    group B metadata, report.
 
-    L'etape venv est la SEULE etape destructive, et la DERNIERE : seules la pose
-    des metadonnees du groupe B et la restitution la suivent, et ni l'une ni
-    l'autre ne detruit quoi que ce soit.
+    The venv step is the only destructive step, and it comes last: only setting
+    group B metadata and reporting follow it, and neither destroys anything.
 
-    Aucune exception survenue apres les preconditions n'est traduite : elle
-    remonte avec sa trace, et l'appelant en fait un `1` (contrat §16). Il n'y a
-    ni rollback, ni transaction : le contrat n'en demande aucun, et §11.2 assume
-    explicitement l'etat residuel d'un echec tardif.
+    No exception raised after the preconditions is translated: it propagates with
+    its traceback, and the caller turns it into a `1` (contract §16). There is no
+    rollback and no transaction: the contract requires none, and §11.2 explicitly
+    accepts the residual state left by a late failure.
     """
-    # --- Preconditions : aucun effet ---------------------------------------
+    # --- Preconditions: no effects -----------------------------------------
     classified_root = classify_root(root, system_root)
     _check_combination(classified_root, acts_allowed)
     _check_python_version(python_version)
@@ -592,27 +586,27 @@ def install(
         _check_privileges()
         shell = _check_nologin_account()
 
-    # --- FRONTIERE : les effets commencent ici -----------------------------
+    # --- BOUNDARY: effects start here --------------------------------------
     base = classified_root.resolved
     if apply_acts is None:
         apply_acts = _apply_real_acts
     messages: list[str] = []
 
-    # 2. Identite. En mode synthetique elle est DECLAREE, jamais creee.
-    # Elle precede l'appropriation (§8.3bis) : un changement de proprietaire vers
-    # `root:boilerack` echoue si le groupe n'existe pas encore. L'acte
-    # `utilisateur` porte le shell resolu par PC8, ou `SHELL_UNRESOLVED` en mode
-    # synthetique, ou aucune resolution n'a lieu.
+    # 2. Identity. In synthetic mode it is DECLARED, never created.
+    # It precedes ownership changes (§8.3bis): changing the owner to
+    # `root:boilerack` fails if the group does not exist yet. The `user` act
+    # carries the shell resolved by PC8, or `SHELL_UNRESOLVED` in synthetic
+    # mode, where no resolution takes place.
     acts: list[SystemAct] = [
-        SystemAct(kind="group", target=GROUP, value="cree si absent"),
+        SystemAct(kind="group", target=GROUP, value="created if absent"),
         SystemAct(kind="user", target=USER, value=shell),
     ]
 
-    # 3. Repertoires hors venv.
+    # 3. Directories outside the venv.
     for relative in DIRECTORIES_OUTSIDE_VENV:
         (base / relative).mkdir(parents=True, exist_ok=True)
 
-    # 4 et 5. Contenus de l'exploitant : deposes SI ABSENTS SEULEMENT.
+    # 4 and 5. Operator-owned contents: deposited ONLY IF ABSENT.
     messages.append(
         _deposit_if_absent(
             base / CONFIG_PATH, (checkout / CONFIG_SOURCE).read_bytes(), "configuration"
@@ -620,27 +614,27 @@ def install(
     )
     messages.append(
         _deposit_if_absent(
-            base / SECRET_PATH, ENVIRONMENT_TEMPLATE.encode("utf-8"), "environnement"
+            base / SECRET_PATH, ENVIRONMENT_TEMPLATE.encode("utf-8"), "environment file"
         )
     )
 
-    # 6. Unite : TOUJOURS redeposee, copie octet pour octet du checkout.
+    # 6. Unit: ALWAYS redeposited, copied byte for byte from the checkout.
     (base / UNIT_PATH).write_bytes((checkout / UNIT_SOURCE).read_bytes())
 
-    # 7. Metadonnees du groupe A.
+    # 7. Group A metadata.
     acts.extend(_metadata_acts(METADATA_GROUP_A))
     if acts_allowed:
         apply_acts(tuple(acts), base)
 
-    # 8. SEULE ETAPE DESTRUCTIVE : le venv est detruit puis recree.
+    # 8. THE ONLY DESTRUCTIVE STEP: the venv is destroyed and recreated.
     #
-    # La garde de §8.3quater precede la suppression : une cible resolue hors de
-    # la racine est refusee, et rien n'est supprime. A ce stade, les effets des
-    # etapes 3 a 7 existent deja — le contrat ne borne ici que la SUPPRESSION.
+    # The guard of §8.3quater precedes the deletion: a target resolving outside
+    # the root is refused, and nothing is deleted. At this point the effects of
+    # steps 3 to 7 already exist; the contract only bounds the DELETION here.
     #
-    # Le `umask` de §8.3ter couvre la SEULE creation du venv et l'installation du
-    # paquet, et il est restaure succes ou echec : la destruction, elle, reste en
-    # dehors de sa portee.
+    # The `umask` of §8.3ter covers only the creation of the venv and the
+    # installation of the package, and is restored on success or failure. The
+    # destruction itself is outside its scope.
     venv = base / VENV_PATH
     _check_destructive_target(venv, base)
     if venv.exists():
@@ -651,15 +645,15 @@ def install(
     finally:
         os.umask(previous_umask)
 
-    # 9. Metadonnees du groupe B, apres creation reussie du venv.
+    # 9. Group B metadata, once the venv has been created successfully.
     acts_b = _metadata_acts(METADATA_GROUP_B)
     acts.extend(acts_b)
     if acts_allowed:
         apply_acts(tuple(acts_b), base)
 
-    # 10. Restitution.
+    # 10. Report.
     messages.append(
-        "la configuration deposee est un EXEMPLE : relisez-la avant tout demarrage"
+        "the deposited configuration is an EXAMPLE: review it before starting the service"
     )
     return Outcome(
         code=CODE_SUCCESS,
@@ -671,17 +665,17 @@ def install(
 
 
 def _deposit_if_absent(target: Path, content: bytes, what: str) -> str:
-    """Ecrit `contenu` seulement si `cible` est absente. Rend un message.
+    """Write `content` only if `target` is absent. Returns a message.
 
-    PRESERVER N'EST PAS ECHOUER (contrat §9.2) : trouver le fichier en place est
-    une issue NORMALE, signalee et rendue avec un succes. Seules les METADONNEES
-    sont ensuite reappliquees (contrat §9.1) ; le contenu, lui, n'est ni ecrase,
-    ni fusionne, ni corrige.
+    PRESERVING IS NOT FAILING (contract §9.2): finding the file already in place
+    is a normal outcome, reported as such and returned as a success. Only the
+    METADATA is then reapplied (contract §9.1); the content is never overwritten,
+    merged or corrected.
     """
     if entry_exists(target):
-        return f"{what} existante preservee : {target}"
+        return f"existing {what} preserved: {target}"
     target.write_bytes(content)
-    return f"{what} initiale deposee : {target}"
+    return f"initial {what} deposited: {target}"
 
 
 def uninstall(
@@ -689,18 +683,18 @@ def uninstall(
     acts_allowed: bool = False,
     system_root: Path | None = None,
 ) -> Outcome:
-    """Desinstalle Boilerack. Supprime le programme, preserve l'exploitant.
+    """Uninstall Boilerack. Removes the program, preserves what the operator owns.
 
-    Supprime `/opt/boilerack` — venv compris — et l'unite. **Preserve**
-    `/etc/boilerack/`, la configuration, le secret, l'utilisateur et le groupe :
-    contrat §12.1 et §12.2, ou la troisieme raison est decisive — un GID libere
-    pourrait etre reattribue et rendre le secret lisible.
+    Removes `/opt/boilerack` (venv included) and the unit. PRESERVES
+    `/etc/boilerack/`, the configuration, the secret, the user and the group:
+    contract §12.1 and §12.2, whose third reason is decisive: a freed GID could
+    be reassigned and make the secret readable.
 
-    PC3 et PC4 ne sont pas evaluees : la desinstallation ne cree aucun venv et ne
-    consomme aucun checkout. Les exiger durcirait des preconditions que le
-    contrat rattache a l'installation.
+    PC3 and PC4 are not evaluated: uninstalling creates no venv and consumes no
+    checkout. Requiring them would tighten preconditions that the contract ties
+    to installation.
 
-    Idempotente : une seconde execution ne trouve rien a supprimer et reussit.
+    Idempotent: a second run finds nothing to remove and succeeds.
     """
     classified_root = classify_root(root, system_root)
     _check_combination(classified_root, acts_allowed)
@@ -710,12 +704,12 @@ def uninstall(
     link = base / ENABLE_LINK_PATH
     if entry_exists(link):
         raise PreconditionRefused(
-            f"l'unite parait activee : {link} existe. Desactivez-la d'abord : "
+            f"the unit appears to be enabled: {link} exists. Disable it first: "
             f"{_DISABLE_COMMAND}"
         )
 
-    # Garde de §8.3quater sur les DEUX cibles supprimees ici, avant toute
-    # suppression : si l'une resout hors de la racine, rien n'est supprime.
+    # Guard of §8.3quater on BOTH targets deleted here, before any deletion: if
+    # either resolves outside the root, nothing is deleted.
     opt = base / OPT_PATH
     unit = base / UNIT_PATH
     if opt.exists():
@@ -723,23 +717,23 @@ def uninstall(
     if entry_exists(unit):
         _check_destructive_target(unit, base)
 
-    # --- FRONTIERE : les effets commencent ici -----------------------------
+    # --- BOUNDARY: effects start here --------------------------------------
     messages: list[str] = []
     if opt.exists():
         shutil.rmtree(opt)
-        messages.append(f"programme supprime : {opt}")
+        messages.append(f"program removed: {opt}")
     else:
-        messages.append(f"rien a supprimer : {opt} est absent")
+        messages.append(f"nothing to remove: {opt} is absent")
 
     if entry_exists(unit):
         unit.unlink()
-        messages.append(f"unite supprimee : {unit}")
+        messages.append(f"unit removed: {unit}")
     else:
-        messages.append(f"rien a supprimer : {unit} est absente")
+        messages.append(f"nothing to remove: {unit} is absent")
 
     messages.append(
-        f"preserves : {base / ETC_PATH}, sa configuration, son secret, "
-        f"l'utilisateur et le groupe {USER}"
+        f"preserved: {base / ETC_PATH}, its configuration, its secret, "
+        f"the {USER} user and group"
     )
     return Outcome(
         code=CODE_SUCCESS,
@@ -751,40 +745,40 @@ def uninstall(
 
 
 # ---------------------------------------------------------------------------
-# Interface en ligne de commande
+# Command-line interface
 # ---------------------------------------------------------------------------
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Analyseur d'arguments. Aucun effet de bord.
+    """Argument parser. No side effects.
 
-    `--root` est OBLIGATOIRE et SANS DEFAUT sur les deux commandes : c'est la
-    traduction de PC1, et la raison en est de surete, non de style — voir
-    contrat §8.1. `--allow-system-acts` est le second bouton, ferme par defaut.
+    `--root` is REQUIRED and HAS NO DEFAULT on both commands: this implements
+    PC1, for reasons of safety, not style; see contract §8.1.
+    `--allow-system-acts` is the second switch, off by default.
 
-    AUCUNE OPTION N'EXPOSE LA RACINE SYSTEME DE REFERENCE. La couture qui permet
-    aux tests d'en substituer une est un argument nomme des fonctions internes,
-    volontairement absent de cette surface.
+    NO OPTION EXPOSES THE REFERENCE SYSTEM ROOT. The seam that lets tests
+    substitute one is a named argument of the internal functions, deliberately
+    absent from this interface.
     """
     parser = argparse.ArgumentParser(
         prog=_PROG,
         description=(
-            "Installateur Boilerack. Ne demarre jamais le service et n'execute "
-            "jamais systemctl."
+            "Boilerack installer. Never starts the service and never runs "
+            "systemctl."
         ),
     )
-    subparsers = parser.add_subparsers(dest="cmd", required=True, metavar="COMMANDE")
+    subparsers = parser.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
-    install_parser = subparsers.add_parser("install", help="installe Boilerack")
+    install_parser = subparsers.add_parser("install", help="install Boilerack")
     install_parser.add_argument(
         "--checkout",
         required=True,
-        metavar="CHEMIN",
-        help="repertoire du checkout Boilerack (obligatoire)",
+        metavar="PATH",
+        help="Boilerack checkout directory (required)",
     )
     _add_common_options(install_parser)
 
-    uninstall_parser = subparsers.add_parser("uninstall", help="desinstalle Boilerack")
+    uninstall_parser = subparsers.add_parser("uninstall", help="uninstall Boilerack")
     _add_common_options(uninstall_parser)
 
     return parser
@@ -794,18 +788,18 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--root",
         required=True,
-        metavar="CHEMIN",
+        metavar="PATH",
         help=(
-            "racine sous laquelle porter les effets (obligatoire ; aucune valeur "
-            "par defaut, y compris vers la racine du systeme)"
+            "root under which effects are applied (required; there is no default, "
+            "not even the system root)"
         ),
     )
     parser.add_argument(
         "--allow-system-acts",
         action="store_true",
         help=(
-            "autorise l'execution reelle des actes systeme privilegies ; "
-            "admis uniquement lorsque la racine designe la racine du systeme"
+            "allow privileged system acts to be actually executed; "
+            "only accepted when the root designates the system root"
         ),
     )
 
@@ -816,11 +810,10 @@ def main(
     build_venv: Callable[[Path, Path], None] = build_venv_real,
     apply_acts: Callable[[Sequence[SystemAct], Path], None] | None = None,
 ) -> int:
-    """Analyse, valide, agit, rend le resultat logique. Ne quitte jamais le processus.
+    """Parse, validate, act, return the logical result. Never exits the process.
 
-    `system_root`, `build_venv` et `apply_acts` sont les coutures
-    privees decrites en tete de module. Aucune n'est atteignable depuis la ligne
-    de commande.
+    `system_root`, `build_venv` and `apply_acts` are the private seams described
+    at the top of the module. None can be reached from the command line.
     """
     arguments = build_parser().parse_args(argv)
 
@@ -841,19 +834,19 @@ def main(
                 system_root=system_root,
             )
     except PreconditionRefused as refusal:
-        # Pas de trace d'appels : la faute est dans l'invocation, une pile
-        # designerait le code et n'apprendrait rien a qui tape une commande.
-        print(f"{_PROG}: refus : {refusal}", file=sys.stderr)
+        # No traceback: the mistake is in the invocation, and a stack trace would
+        # point at the code and teach nothing to someone typing a command.
+        print(f"{_PROG}: refused: {refusal}", file=sys.stderr)
         return CODE_REFUSED
 
     for message in outcome.messages:
         print(f"{_PROG}: {message}")
     if outcome.system_acts:
-        label = "executes" if arguments.allow_system_acts else "declares, non executes"
-        print(f"{_PROG}: actes systeme {label} :")
+        label = "executed" if arguments.allow_system_acts else "declared, not executed"
+        print(f"{_PROG}: system acts {label}:")
         for act in outcome.system_acts:
             print(f"  {act.kind} {act.target} {act.value}")
-    print(f"{_PROG}: actes humains restants, a executer vous-meme :")
+    print(f"{_PROG}: remaining human steps, to run yourself:")
     for cmd in outcome.human_steps:
         print(f"  {cmd}")
     return outcome.code

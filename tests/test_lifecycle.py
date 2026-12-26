@@ -1634,7 +1634,7 @@ def test_portee_refuse_le_hors_fil_principal() -> None:
     fil.start()
     fil.join(timeout=10)
     assert outcome["issue"] == "RuntimeError"
-    assert "fil principal" in outcome["message"]
+    assert "main thread" in outcome["message"]
 
 
 @pytest.mark.reference

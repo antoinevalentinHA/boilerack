@@ -1,21 +1,19 @@
-"""Forme decimale DETERMINISTE d'une valeur numerique.
+"""Deterministic decimal form of a numeric value.
 
-Module NEUTRE, de premier niveau : il ne connait ni la surface de lecture, ni la
-couche adaptateur, ni le coeur. Les deux couches qui en ont besoin l'importent
-d'ici, et il n'existe donc qu'UNE autorite pour cette forme.
+Neutral, top-level module: it knows neither the read surface, nor the adapter
+layer, nor the core. The two layers that need it import it from here, so there is
+only one authority for this form.
 
-POURQUOI ICI, ET NON DANS `read_surface`
-    La surface de lecture l'a introduit la premiere ; l'adaptateur d'ecriture en
-    a besoin depuis la levee de I-8. Or le graphe d'import interdit a la couche
-    adaptateur de remonter vers `boilerack.read_surface`, et un test le verifie.
+Why here rather than in `read_surface`
+    The read surface introduced it first; the write adapter has needed it since
+    I-8 was lifted. But the import graph forbids the adapter layer from reaching
+    up to `boilerack.read_surface`, and a test checks this.
 
-    Deux issues existaient : dupliquer la primitive, ou l'extraire. Dupliquer
-    aurait cree une SECONDE autorite pour une seule forme, donc une dette
-    immediate. Elle est extraite, et `read_surface.payload` la REEXPORTE : aucun
-    de ses consommateurs ne change.
+    Duplicating the primitive would have created a second authority for a single
+    form, hence immediate debt. It was extracted instead, and
+    `read_surface.payload` re-exports it: none of its consumers changes.
 
-Module PUR : aucune horloge, aucun reseau, aucun processus, aucun etat, aucune
-dependance a la locale.
+Pure module: no clock, no network, no process, no state, no locale dependency.
 """
 
 from __future__ import annotations
@@ -27,45 +25,44 @@ __all__ = ["format_scalar"]
 
 
 def format_scalar(value: float) -> bytes:
-    """Serialise une valeur de mesure en payload MQTT (§4.5).
+    """Serialise a measurement value to an MQTT payload (§4.5).
 
-    Strategie : `Decimal(repr(value))` puis formatage positionnel `f`.
+    Strategy: `Decimal(repr(value))`, then positional `f` formatting.
 
-    - `repr` donne la representation la plus COURTE qui reconstruit exactement
-      le flottant : aucune decimale parasite n'est introduite. `Decimal(value)`
-      exposerait au contraire l'expansion binaire complete (`0.1` deviendrait
-      55 chiffres) ;
-    - le format `f` de `Decimal` est **positionnel** et **insensible a la
-      locale** — seul le format `n` est localise. Il n'emet donc jamais de
-      notation exponentielle, quelle que soit l'amplitude, ce que `repr` seul ne
-      garantit pas (`repr(1e-05)` vaut `'1e-05'`).
+    - `repr` gives the shortest representation that reconstructs the float
+      exactly: no spurious decimals are introduced. `Decimal(value)` would instead
+      expose the full binary expansion (`0.1` would become 55 digits);
+    - the `f` format of `Decimal` is **positional** and **locale-independent**
+      (only the `n` format is localised). It therefore never emits exponential
+      notation, whatever the magnitude, which `repr` alone does not guarantee
+      (`repr(1e-05)` is `'1e-05'`).
 
-    Le zero negatif est ramene au zero positif AVANT formatage : §4.5 exige
-    qu'« une valeur negative nulle **MUST** etre serialisee sans signe negatif ».
-    La regle porte sur le seul signe ; la precision reste non normative, si bien
-    que `-0.0` rend `0.0` et non `0`.
+    Negative zero is turned into positive zero before formatting: §4.5 requires
+    that "a negative zero value **MUST** be serialised without a minus sign". The
+    rule concerns the sign only; precision remains non-normative, so `-0.0`
+    yields `0.0`, not `0`.
 
-    Leve `ValueError` sur une valeur non finie ou non numerique. Ce chemin n'est
-    pas atteignable depuis un `ReadResult` en statut `OK`, dont l'invariant
-    durci garantit une valeur presente et finie : c'est une garde contre une
-    erreur de programmation, jamais une issue de transport.
+    Raises `ValueError` for a non-finite or non-numeric value. This path cannot be
+    reached from a `ReadResult` with status `OK`, whose hardened invariant
+    guarantees a present, finite value: it guards against a programming error and
+    is never a transport outcome.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        # `isinstance(True, int)` vaut `True` en Python : le booleen est ecarte
-        # explicitement, comme dans l'adaptateur de lecture C6.
+        # `isinstance(True, int)` is `True` in Python: booleans are excluded
+        # explicitly, as in the C6 read adapter.
         raise ValueError(
-            f"format_scalar attend un nombre, recu {type(value).__name__}"
+            f"format_scalar expects a number, got {type(value).__name__}"
         )
     try:
         number = float(value)
-    except OverflowError as exc:  # entier trop grand pour un flottant
-        raise ValueError(f"valeur non representable en flottant : {value!r}") from exc
+    except OverflowError as exc:  # integer too large for a float
+        raise ValueError(f"value cannot be represented as a float: {value!r}") from exc
 
     if not math.isfinite(number):
-        raise ValueError(f"une valeur non finie n'est pas serialisable : {number!r}")
+        raise ValueError(f"a non-finite value cannot be serialised: {number!r}")
 
     if number == 0:
-        # Couvre `-0.0` ; `0.0 == -0.0` est vrai, l'affectation retire le signe.
+        # Covers `-0.0`; `0.0 == -0.0` is true, the assignment removes the sign.
         number = 0.0
 
     return format(Decimal(repr(number)), "f").encode("utf-8")

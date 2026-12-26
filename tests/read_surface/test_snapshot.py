@@ -118,12 +118,12 @@ def test_spec_absente_de_l_etat_refusee() -> None:
     inconnue = MeasurementSpec(
         role="inconnue", read="getX", suffix="telemetry/x", period_s=10, fresh_max_s=30
     )
-    with pytest.raises(ValueError, match="absent de l'etat"):
+    with pytest.raises(ValueError, match="missing from the state"):
         build_snapshot(_initial(), [inconnue], _clock())
 
 
 def test_spec_repetee_refusee() -> None:
-    with pytest.raises(ValueError, match="repete"):
+    with pytest.raises(ValueError, match="role repeated"):
         build_snapshot(_initial(), [_SUPPLY, _SUPPLY], _clock())
 
 
@@ -271,7 +271,7 @@ def test_monotone_recule_refuse() -> None:
     c = _clock()
     st = _apres_succes(c)
     recule = _HorlogeDissociee(_DEBUT, 900.0)
-    with pytest.raises(ValueError, match="recule"):
+    with pytest.raises(ValueError, match="went backwards"):
         build_snapshot(st, V1_MEASUREMENTS, recule)  # type: ignore[arg-type]
 
 
@@ -282,7 +282,7 @@ def test_monotone_non_fini_refuse(mono: float) -> None:
 
 
 def test_monotone_non_numerique_refuse() -> None:
-    with pytest.raises(ValueError, match="numerique"):
+    with pytest.raises(ValueError, match="must be numeric"):
         build_snapshot(_initial(), V1_MEASUREMENTS, _HorlogeDissociee(_DEBUT, "1000"))  # type: ignore[arg-type]
 
 
@@ -306,12 +306,12 @@ def test_ts_converti_depuis_un_autre_fuseau() -> None:
 
 def test_horloge_murale_naive_refusee() -> None:
     naive = _HorlogeDissociee(datetime(2026, 8, 2, 20, 0, 0), 1000.0)
-    with pytest.raises(ValueError, match="fuseau horaire"):
+    with pytest.raises(ValueError, match="time zone"):
         build_snapshot(_initial(), V1_MEASUREMENTS, naive)  # type: ignore[arg-type]
 
 
 def test_horloge_murale_non_datetime_refusee() -> None:
-    with pytest.raises(ValueError, match="instant attendu"):
+    with pytest.raises(ValueError, match="expected an instant"):
         build_snapshot(_initial(), V1_MEASUREMENTS, _HorlogeDissociee("2026", 1000.0))  # type: ignore[arg-type]
 
 

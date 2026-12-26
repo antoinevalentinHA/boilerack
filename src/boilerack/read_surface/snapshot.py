@@ -1,14 +1,14 @@
-"""Construction et serialisation de l'instantane `bridge/telemetry_status`.
+"""Construction and serialisation of the `bridge/telemetry_status` snapshot.
 
-Implemente la forme §6.2, le modele de mesure §6.5, la taxonomie publique §6.6
-et la politique de fraicheur §7.2 du contrat `c7-mqtt-read-contract.md`.
+Implements the §6.2 form, the §6.5 measurement model, the §6.6 public taxonomy and
+the §7.2 freshness policy of the `c7-mqtt-read-contract.md` contract.
 
-DEUX FONCTIONS SEPAREES, comme `ack_to_dict` / `ack_to_json` en C3 : la
-construction rend un dictionnaire, testable champ par champ sans analyser du
-JSON ; la serialisation applique l'idiome strict du projet.
+Two separate functions, like `ack_to_dict` / `ack_to_json` in C3: construction
+returns a dictionary, testable field by field without parsing JSON; serialisation
+applies the project's strict idiom.
 
-Module PUR : aucun MQTT, aucune lecture, aucune publication. L'horloge est
-injectee ; aucune horloge systeme n'est lue ici.
+Pure module: no MQTT, no read, no publication. The clock is injected; no system
+clock is read here.
 """
 
 from __future__ import annotations
@@ -26,18 +26,18 @@ from boilerack.transport.vclient import TransportStatus
 
 __all__ = ["PublicResult", "build_snapshot", "snapshot_to_json"]
 
-#: Version du schema de l'instantane (§6.3). Un ajout de champ optionnel ou
-#: d'entree de mesure **MUST NOT** l'incrementer ; un retrait, un changement de
-#: type ou de semantique **MUST** l'incrementer.
+#: Snapshot schema version (§6.3). Adding an optional field or a measurement entry
+#: **MUST NOT** increment it; a removal, a type change or a change of semantics
+#: **MUST** increment it.
 _SCHEMA: Final = 1
 
-#: Forme RFC 3339 UTC avec suffixe `Z`, telle que §6.4 l'exige et telle que
-#: l'exemple §6.2 la montre — precision a la seconde.
+#: RFC 3339 UTC form with a `Z` suffix, as required by §6.4 and shown in the §6.2
+#: example, with one-second precision.
 _TS_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class PublicResult(str, Enum):
-    """Taxonomie publique de `last_result` (§6.6). Valeurs stables et contractuelles."""
+    """Public taxonomy of `last_result` (§6.6). Stable, contractual values."""
 
     OK = "ok"
     TIMEOUT = "timeout"
@@ -47,15 +47,15 @@ class PublicResult(str, Enum):
     TRANSPORT_ERROR = "transport_error"
 
 
-#: Correspondance EXPLICITE des six issues internes vers la taxonomie publique.
+#: Explicit mapping from the six internal outcomes to the public taxonomy.
 #:
-#: `status.value` ne peut PAS servir : `TransportStatus.UNKNOWN_COMMAND.value`
-#: vaut `"unknown_command"`, alors que la valeur publique est
-#: `"unsupported_command"`. §6.6 precise d'ailleurs que cette correspondance
-#: **MAY** evoluer, les valeurs publiques restant stables — raison de plus pour
-#: qu'elle soit une table, et non une propriete de l'enumeration interne.
+#: `status.value` cannot be used: `TransportStatus.UNKNOWN_COMMAND.value` is
+#: `"unknown_command"`, whereas the public value is `"unsupported_command"`. §6.6
+#: also states that this mapping **MAY** evolve while the public values stay stable,
+#: which is one more reason for it to be a table rather than a property of the
+#: internal enumeration.
 #:
-#: Interne : aucune API externe n'en a besoin.
+#: Internal: no external API needs it.
 _PUBLIC: Final[Mapping[TransportStatus, PublicResult]] = {
     TransportStatus.OK: PublicResult.OK,
     TransportStatus.TIMEOUT: PublicResult.TIMEOUT,
@@ -71,56 +71,56 @@ def _public(status: TransportStatus | None) -> str | None:
         return None
     try:
         return _PUBLIC[status].value
-    except KeyError as exc:  # pragma: no cover - garde contre un statut ajoute
-        raise ValueError(f"statut sans correspondance publique : {status!r}") from exc
+    except KeyError as exc:  # pragma: no cover - guard against an added status
+        raise ValueError(f"status with no public mapping: {status!r}") from exc
 
 
 def _format_ts(moment: datetime) -> str:
-    """Rend un instant en RFC 3339 UTC suffixe `Z`.
+    """Render an instant as RFC 3339 UTC with a `Z` suffix.
 
-    Un `datetime` naif est refuse : le suffixe `Z` serait mensonger. Un instant
-    porteur d'un autre fuseau est converti, jamais reinterprete.
+    A naive `datetime` is rejected: the `Z` suffix would be a lie. An instant in
+    another time zone is converted, never reinterpreted.
     """
     if not isinstance(moment, datetime):
-        raise ValueError(f"instant attendu, recu {type(moment).__name__}")
+        raise ValueError(f"expected an instant, got {type(moment).__name__}")
     if moment.tzinfo is None or moment.tzinfo.utcoffset(moment) is None:
-        raise ValueError("un instant sans fuseau horaire ne peut pas etre publie")
+        raise ValueError("an instant without a time zone cannot be published")
     return moment.astimezone(timezone.utc).strftime(_TS_FORMAT)
 
 
 def _age_s(condition: MeasurementState, monotonic_now: float, role: str) -> int | None:
-    """Anciennete du dernier succes, en secondes entieres.
+    """Age of the last success, in whole seconds.
 
-    `None` avant tout succes — §6.5 : « `age_s` nul si et seulement si
-    `last_success` est nul ».
+    `None` before any success. §6.5: "`age_s` null if and only if `last_success` is
+    null".
 
-    Mesuree sur l'horloge MONOTONE, jamais par difference d'horodatages muraux :
-    un reglage de l'horloge systeme ne doit pas fausser une anciennete. La
-    valeur monotone elle-meme n'est jamais publiee (§6.4).
+    Measured on the monotonic clock, never as a difference of wall-clock timestamps:
+    adjusting the system clock must not distort an age. The monotonic value itself is
+    never published (§6.4).
 
-    Troncature a la seconde inferieure (`floor`) : c'est le nombre de secondes
-    ENTIERES ecoulees, lecture conventionnelle d'un age. §6.5 impose le type
-    « entier ≥ 0 ». Consequence assumee : a la frontiere de fraicheur, l'age
-    rapporte peut etre optimiste de moins d'une seconde.
+    Truncated down to the second (`floor`): this is the number of whole seconds
+    elapsed, the conventional reading of an age. §6.5 requires the type "integer ≥ 0".
+    Accepted consequence: at the freshness boundary, the reported age may be
+    optimistic by less than one second.
     """
     if condition.last_success_monotonic is None:
         return None
     delta = monotonic_now - condition.last_success_monotonic
     if delta < 0:
         raise ValueError(
-            f"[{role}] l'horloge monotone recule : {monotonic_now!r} < "
+            f"[{role}] the monotonic clock went backwards: {monotonic_now!r} < "
             f"{condition.last_success_monotonic!r}"
         )
     return math.floor(delta)
 
 
 def _fresh(age: int | None, fresh_max_s: int) -> bool:
-    """§6.5 : `age_s` inferieur ou EGAL au seuil — la borne est inclusive.
+    """§6.5: `age_s` less than or equal to the threshold; the bound is inclusive.
 
-    Faux avant tout succes, ce qui satisfait « `fresh` vrai implique
-    `has_value` vrai ». La comparaison porte sur `age_s`, l'entier publie, et
-    non sur le delta flottant : le consommateur doit pouvoir refaire le calcul a
-    partir de ce qu'il lit.
+    False before any success, which satisfies "`fresh` true implies `has_value`
+    true". The comparison uses `age_s`, the published integer, and not the
+    floating-point delta: the consumer must be able to redo the computation from what
+    it reads.
     """
     return age is not None and age <= fresh_max_s
 
@@ -130,31 +130,31 @@ def build_snapshot(
     specs: Sequence[MeasurementSpec],
     clock: Clock,
 ) -> dict[str, Any]:
-    """Construit l'instantane §6.2 a partir de l'etat durable.
+    """Build the §6.2 snapshot from the durable state.
 
-    Quatre clefs globales — `schema`, `ts`, `chain`, `measurements` — et cinq
-    par mesure : `has_value`, `fresh`, `last_success`, `age_s`, `last_result`.
-    **Aucune autre.** En particulier aucune valeur scalaire : celle-ci vit sur
-    son propre topic, et l'instantane decrit l'ETAT DE LECTURE.
+    Four global keys (`schema`, `ts`, `chain`, `measurements`) and five per
+    measurement: `has_value`, `fresh`, `last_success`, `age_s`, `last_result`. **No
+    others.** In particular no scalar value: that lives on its own topic, and the
+    snapshot describes the read state.
 
-    Les mesures apparaissent dans l'ordre de `specs`. Un role inconnu de l'etat
-    ou repete dans `specs` est refuse.
+    Measurements appear in the order of `specs`. A role unknown to the state or
+    repeated in `specs` is rejected.
     """
     ts = _format_ts(clock.now())
     monotonic_now = clock.monotonic()
     if isinstance(monotonic_now, bool) or not isinstance(monotonic_now, (int, float)):
         raise ValueError(
-            f"clock.monotonic() doit etre numerique, recu {type(monotonic_now).__name__}"
+            f"clock.monotonic() must be numeric, got {type(monotonic_now).__name__}"
         )
     if not math.isfinite(monotonic_now):
-        raise ValueError(f"clock.monotonic() doit etre fini : {monotonic_now!r}")
+        raise ValueError(f"clock.monotonic() must be finite: {monotonic_now!r}")
 
     measured: dict[str, Any] = {}
     for spec in specs:
         if spec.role not in state.measurements:
-            raise ValueError(f"role absent de l'etat : {spec.role!r}")
+            raise ValueError(f"role missing from the state: {spec.role!r}")
         if spec.role in measured:
-            raise ValueError(f"role repete dans specs : {spec.role!r}")
+            raise ValueError(f"role repeated in specs: {spec.role!r}")
         condition = state.measurements[spec.role]
         age = _age_s(condition, float(monotonic_now), spec.role)
         measured[spec.role] = {
@@ -181,20 +181,20 @@ def build_snapshot(
 
 
 def snapshot_to_json(snapshot: Mapping[str, Any]) -> bytes:
-    """Serialise l'instantane en JSON compact, UTF-8, deterministe.
+    """Serialise the snapshot to compact, deterministic UTF-8 JSON.
 
-    Meme idiome que `boilerack.core.ack.ack_to_json` :
+    Same idiom as `boilerack.core.ack.ack_to_json`:
 
-    - compact : `separators=(",", ":")` ;
-    - deterministe : `sort_keys=True`. L'ordre des clefs devient independant de
-      l'ordre d'insertion. L'ordre montre par l'exemple §6.2 est illustratif :
-      le contrat ne le declare pas normatif ;
-    - strict : **`allow_nan=False`** — §6.2 : « `allow_nan` interdit » ;
-    - UTF-8 : `ensure_ascii=False` puis encodage explicite.
+    - compact: `separators=(",", ":")`;
+    - deterministic: `sort_keys=True`. Key order becomes independent of insertion
+      order. The order shown in the §6.2 example is illustrative: the contract does
+      not declare it normative;
+    - strict: **`allow_nan=False`**. §6.2: "`allow_nan` forbidden";
+    - UTF-8: `ensure_ascii=False`, then explicit encoding.
 
-    `boilerack._legacy.primitives.json_dumps` n'est PAS reutilise : il ne passe
-    pas `allow_nan=False` et emet donc `NaN` et `Infinity`, qui ne sont pas du
-    JSON valide — comportement classe accident dans `provenance.md`.
+    `boilerack._legacy.primitives.json_dumps` is not reused: it does not pass
+    `allow_nan=False` and therefore emits `NaN` and `Infinity`, which are not valid
+    JSON. `provenance.md` classes that behaviour as an accident.
     """
     text = json.dumps(
         snapshot,

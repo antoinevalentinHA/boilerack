@@ -1,40 +1,34 @@
-"""Cycle de vie du processus et arret sur signal (lot C9).
+"""Process lifecycle and stop on signal (lot C9).
 
-Transforme `SIGINT` ou `SIGTERM` en **demande d'arret propre** pour le runner de
-C8, et rend un resultat logique qui distingue l'arret demande de la panne.
+Turns `SIGINT` or `SIGTERM` into a clean stop request for the C8 runner, and returns a
+logical result that distinguishes a requested stop from a failure.
 
-CE MODULE N'EST PAS UN POINT D'ENTREE
-    Il n'offre ni commande, ni lecture de configuration, ni nom de cle publique,
-    et ne configure PAS la journalisation : une fonction appelee
-    programmatiquement n'impose pas sa politique de journaux au processus hote.
-    Le point d'entree installe et la configuration utilisateur relevent d'un lot
-    ulterieur.
+THIS MODULE IS NOT AN ENTRY POINT
+    It offers no command, reads no configuration, names no public key, and does not
+    configure logging: a function called programmatically does not impose its logging
+    policy on the host process. The installed entry point and the user configuration
+    live in `boilerack.cli` and `boilerack.config` (C10).
 
-POURQUOI UN DESCRIPTEUR DE REVEIL, ET PAS UN `threading.Event`
-    Deux faits, mesures avant d'ecrire ce module :
+WHY A WAKEUP DESCRIPTOR AND NOT A `threading.Event`
+    Two facts, measured before this module was written:
 
-    1. `SystemClock.sleep()` delegue a `time.sleep()`, que CPython **reprend**
-       apres un gestionnaire de signal qui ne leve pas (PEP 475). Armer un
-       drapeau depuis un gestionnaire ne reveille donc rien ;
-    2. armer un `threading.Event` DEPUIS un gestionnaire peut **bloquer le
-       processus** : `Event.set()` prend un verrou non reentrant, et un second
-       signal survenant dans cette fenetre rappelle `set()` sur le meme fil. Le
-       blocage a ete reproduit de facon deterministe, y compris avec la garde
-       `if not etat.is_set()`, inefficace parce que le drapeau n'est pose
-       qu'APRES l'acquisition du verrou.
+    1. `SystemClock.sleep()` delegates to `time.sleep()`, which CPython resumes after a
+       signal handler that does not raise (PEP 475). Setting a flag from a handler
+       therefore wakes nothing up;
+    2. setting a `threading.Event` from a handler can deadlock the process:
+       `Event.set()` takes a non-reentrant lock, and a second signal arriving in that
+       window calls `set()` again on the same thread. The deadlock was reproduced
+       deterministically, even with an `if not state.is_set()` guard, which is
+       ineffective because the flag is only set after the lock has been acquired.
 
-    `signal.set_wakeup_fd` fait ecrire l'octet du numero de signal par le
-    **niveau C** de CPython. Le gestionnaire Python peut alors etre vide, et
-    plus rien dans le chemin de signal n'acquiert de verrou : la course devient
-    structurellement impossible.
+    `signal.set_wakeup_fd` makes the C level of CPython write the signal number as a
+    byte. The Python handler can then be empty, and nothing in the signal path acquires
+    a lock any more: the race becomes structurally impossible.
 
-CE QUE LE LOT NE PROMET PAS
-    Aucune borne sur la duree totale de sortie. Un `run_due()` deja engage n'est
-    pas tronque, et ni le publieur, ni le reseau, ni le broker ne sont bornes
-    par un contrat. Seul le **reveil** est rendu prompt : voir
-    docs/design/c9-process-lifecycle.md.
-
-AUCUNE CONFORMITE PRODUCTION N'EST REVENDIQUEE.
+WHAT THIS LOT DOES NOT PROMISE
+    No bound on the total exit time. A `run_due()` already under way is not cut short,
+    and neither the publisher, nor the network, nor the broker is bounded by a contract.
+    Only the wakeup is made prompt: see docs/design/c9-process-lifecycle.md.
 """
 
 from __future__ import annotations
@@ -66,57 +60,50 @@ __all__ = [
     "run_lifecycle",
 ]
 
-#: Les deux seuls signaux que C9 traduit en demande d'arret.
+#: The only two signals C9 turns into a stop request.
 WATCHED_SIGNALS: Final[tuple[signal.Signals, ...]] = (signal.SIGINT, signal.SIGTERM)
 
-#: Resultats logiques. Ce ne sont PAS des codes de sortie de processus : c'est
-#: l'appelant qui decidera d'en faire un. `130` est la convention Unix pour un
-#: arret demande par `SIGINT`.
+#: Logical results. These are not process exit codes: it is up to the caller to make
+#: them so. `130` is the Unix convention for a stop requested by `SIGINT`.
 CODE_NORMAL_STOP: Final = 0
 CODE_INTERRUPTED: Final = 130
 
-#: Taille de lecture au drainage. Sans importance fonctionnelle : le drainage
-#: boucle jusqu'a epuisement.
+#: Read size when draining. Functionally irrelevant: draining loops until exhaustion.
 _READ_SIZE: Final = 4096
 
-#: Messages des groupes d'erreurs. Non contractuels : seule importe la
-#: preservation des exceptions d'origine.
-_ENTRY_AND_CLEANUP_FAILED: Final = "echec de l'entree, puis du nettoyage"
-_BODY_AND_RESTORE_FAILED: Final = "echec du corps, puis de la restauration"
-_RESTORE_FAILED: Final = "echec de la restauration de la portee de signaux"
+#: Exception group messages. Not contractual: only the preservation of the original
+#: exceptions matters.
+_ENTRY_AND_CLEANUP_FAILED: Final = "entry failed, then cleanup failed"
+_BODY_AND_RESTORE_FAILED: Final = "body failed, then restoration failed"
+_RESTORE_FAILED: Final = "signal scope restoration failed"
 
 
 def _noop_handler(signum: int, frame: object) -> None:
-    """Gestionnaire de signal **volontairement vide**.
+    """Deliberately empty signal handler.
 
-    Il n'arme rien, n'ecrit rien, n'acquiert aucun verrou et n'appelle aucun
-    code metier. C'est le niveau C de CPython qui ecrit l'octet dans le
-    descripteur de reveil.
+    It sets nothing, writes nothing, acquires no lock and calls no business code. The C
+    level of CPython writes the byte to the wakeup descriptor.
 
-    Il doit neanmoins exister : sous `SIG_IGN`, **aucun octet n'est ecrit** —
-    mesure faite, pas suppose. Sa seule raison d'etre est donc d'obtenir
-    l'installation du gestionnaire C qui, lui, ecrit.
+    It must exist nevertheless: under `SIG_IGN` no byte is written (measured, not assumed).
+    Its sole purpose is to have CPython install the C handler, which does the writing.
     """
 
 
 class SignalStop:
-    """Etat d'arret arme par drainage du descripteur de reveil.
+    """Stop state, set by draining the wakeup descriptor.
 
-    Satisfait `boilerack.runtime.StopSignal` : `is_set() -> bool`.
+    Satisfies `boilerack.runtime.StopSignal`: `is_set() -> bool`.
 
-    Conserve la **premiere** cause reconnue. Les signaux suivants sont draines
-    mais ne la remplacent jamais : le resultat logique doit rester deterministe,
-    et C9 n'a aucune politique de second signal. Aucune priorite entre `SIGINT`
-    et `SIGTERM` n'est introduite — l'ordre d'arrivee decide, et lui seul.
+    Keeps the first recognised cause. Later signals are drained but never replace it: the
+    logical result must stay deterministic, and C9 has no second-signal policy. No priority
+    between `SIGINT` and `SIGTERM` is introduced; order of arrival alone decides.
 
-    Les octets correspondant a un signal NON surveille sont draines et
-    **ignores** : `signal.set_wakeup_fd` est global au processus, donc un
-    gestionnaire pose par l'hote pour un autre signal ecrirait aussi ici. Un tel
-    octet ne doit ni armer l'arret, ni fournir une cause.
+    Bytes for an unwatched signal are drained and ignored: `signal.set_wakeup_fd` is global
+    to the process, so a handler installed by the host for another signal would write here
+    too. Such a byte must neither set the stop nor provide a cause.
 
-    Rien n'est ecrit depuis un gestionnaire de signal : l'etat et la cause ne
-    sont modifies qu'au drainage, sur le fil qui appelle. Aucun verrou n'est
-    donc necessaire, et aucun n'est pris.
+    Nothing is written from a signal handler: state and cause are modified only while
+    draining, on the calling thread. No lock is therefore needed, and none is taken.
     """
 
     def __init__(
@@ -130,13 +117,13 @@ class SignalStop:
         self._cause: signal.Signals | None = None
         self._ignored: list[int] = []
 
-    # -- drainage -------------------------------------------------------------
+    # -- draining -------------------------------------------------------------
 
     def drain(self) -> None:
-        """Consomme tout ce qui attend dans le descripteur, sans jamais bloquer.
+        """Consumes everything waiting in the descriptor, without ever blocking.
 
-        Le descripteur est non bloquant : `BlockingIOError` signale simplement
-        qu'il n'y a plus rien a lire.
+        The descriptor is non-blocking: `BlockingIOError` simply means that there is nothing
+        left to read.
         """
         while True:
             try:
@@ -144,8 +131,8 @@ class SignalStop:
             except BlockingIOError:
                 return
             except OSError:
-                # Descripteur ferme ou inutilisable : plus rien a drainer. Ne
-                # jamais faire echouer une interrogation d'etat pour cela.
+                # Descriptor closed or unusable: nothing left to drain. Never let a state
+                # query fail because of this.
                 return
             if not raw_bytes:
                 return
@@ -160,61 +147,55 @@ class SignalStop:
         if self._cause is None:
             self._cause = signal.Signals(signum)
 
-    # -- interrogation --------------------------------------------------------
+    # -- queries --------------------------------------------------------------
 
     def is_set(self) -> bool:
-        """Draine PUIS repond.
+        """Drains, then answers.
 
-        `is_set()` n'est pas une simple lecture passive : il draine le
-        descripteur de reveil avant de repondre, afin de rendre visibles les
-        signaux arrives en dehors d'une attente.
+        `is_set()` is not a passive read: it drains the wakeup descriptor before answering, so
+        that signals received outside a wait become visible.
 
-        C'est necessaire, et mesure : lorsque l'echeance suivante est deja
-        depassee, C8 n'appelle pas `sleep()` — comportement normal et teste. Si
-        seul `sleep()` drainait, l'arret passerait inapercu et des cycles
-        superflus s'executeraient, voire une boucle sans fin.
+        This is necessary, and measured: when the next deadline has already passed, C8 does not
+        call `sleep()`, which is normal, tested behaviour. If only `sleep()` drained, the stop
+        would go unnoticed and superfluous cycles would run, possibly in an endless loop.
         """
         self.drain()
         return self._armed
 
     @property
     def cause(self) -> signal.Signals | None:
-        """Premiere cause reconnue, ou `None` si l'arret n'a pas ete demande.
+        """First recognised cause, or `None` if no stop was requested.
 
-        Ne draine pas : a lire apres `is_set()` ou apres le retour du runner.
+        Does not drain: read it after `is_set()` or after the runner has returned.
         """
         return self._cause
 
     @property
     def ignored_signals(self) -> tuple[int, ...]:
-        """Octets draines ne correspondant a aucun signal surveille.
+        """Drained bytes that match no watched signal.
 
-        Exposes pour l'observabilite et les tests ; sans effet sur l'arret.
+        Exposed for observability and tests; no effect on the stop.
         """
         return tuple(self._ignored)
 
 
 class WakeupClock:
-    """Horloge dont l'attente est interrompue par un signal.
+    """Clock whose wait is interrupted by a signal.
 
-    Satisfait `boilerack.clock.Clock`. `now()` et `monotonic()` sont delegues a
-    une horloge de base — `SystemClock` par defaut — afin de ne rien reinventer
-    de la semantique temporelle deja etablie.
+    Satisfies `boilerack.clock.Clock`. `now()` and `monotonic()` are delegated to a base
+    clock (`SystemClock` by default), so as not to reinvent the established time semantics.
 
-    `sleep()` attend sur le descripteur de reveil : il rend la main a
-    l'expiration de la duree demandee, ou des qu'un octet y est disponible — y
-    compris s'il y a ete ecrit AVANT l'entree dans l'attente, puisque le
-    descripteur le memorise.
+    `sleep()` waits on the wakeup descriptor: it returns when the requested duration
+    expires, or as soon as a byte is available there, even one written before the wait
+    began, since the descriptor remembers it.
 
-    Aucune boucle active, aucune succession de petits sommeils : l'attente est
-    passive.
+    No busy loop, no succession of short sleeps: the wait is passive.
 
-    Reveil etranger : un signal non surveille, dont un gestionnaire aurait ete
-    pose par le processus hote, ecrit lui aussi dans le descripteur et reveille
-    donc l'attente sans armer l'arret. La consequence est benigne — le runner
-    reconsulte l'etat, ne trouve pas d'arret, et rappelle `run_due()`, qui ne
-    trouve alors rien de du. Aucune reprise d'attente n'est tentee : ce serait
-    une politique, et rien ne l'exige.
+    Foreign wakeup: an unwatched signal whose handler was installed by the host process also
+    writes to the descriptor, and so ends the wait without setting the stop. The consequence
+    is benign: the runner checks the state again, finds no stop, and calls `run_due()`,
+    which then finds nothing due. The wait is not resumed: that would be a policy, and
+    nothing requires it.
     """
 
     def __init__(
@@ -228,7 +209,7 @@ class WakeupClock:
         self._selector = selectors.DefaultSelector()
         self._selector.register(receiver, selectors.EVENT_READ)
 
-    # -- protocole `Clock` ----------------------------------------------------
+    # -- `Clock` protocol -----------------------------------------------------
 
     def now(self) -> datetime:
         return self._base.now()
@@ -237,17 +218,16 @@ class WakeupClock:
         return self._base.monotonic()
 
     def sleep(self, seconds: float) -> None:
-        """Attend au plus `seconds`, ou jusqu'au premier signal recu.
+        """Waits at most `seconds`, or until the first signal received.
 
-        Valide la duree exactement comme les autres horloges du depot, afin que
-        l'horloge reelle, l'horloge virtuelle et celle-ci refusent les memes
-        entrees.
+        Validates the duration exactly like the other clocks in the repository, so that the real
+        clock, the virtual clock and this one refuse the same inputs.
         """
         span = check_duration(seconds, op="sleep()")
         if self._selector.select(timeout=span):
             self._stop.drain()
 
-    # -- cycle de vie ---------------------------------------------------------
+    # -- lifecycle ------------------------------------------------------------
 
     def close(self) -> None:
         self._selector.close()
@@ -255,10 +235,10 @@ class WakeupClock:
 
 @dataclass(frozen=True)
 class Wakeup:
-    """Les deux coutures que la portee met a disposition.
+    """The two seams provided by the scope.
 
-    Construites ensemble a partir du meme descripteur : il est structurellement
-    impossible que l'etat d'arret et l'attente en surveillent deux differents.
+    Built together from the same descriptor: it is structurally impossible for the stop
+    state and the wait to watch two different ones.
     """
 
     stop: SignalStop
@@ -266,29 +246,25 @@ class Wakeup:
 
 
 class SignalScope:
-    """Portee qui installe le reveil par signal, et le retire integralement.
+    """Scope that installs wakeup on signal, and removes it completely.
 
-    A l'entree : une paire de sockets locales est creee, le descripteur de
-    reveil est installe, et un gestionnaire **vide** est pose pour chaque signal
-    surveille.
+    On entry: a pair of local sockets is created, the wakeup descriptor is installed, and an
+    empty handler is set for each watched signal.
 
-    A la sortie, quoi qu'il arrive : les gestionnaires precedents sont
-    restaures a l'identique, le descripteur de reveil precedent est remis, et
-    les deux sockets sont fermees. Rien n'est laisse dans le processus hote.
+    On exit, whatever happens: the previous handlers are restored exactly, the previous
+    wakeup descriptor is put back, and both sockets are closed. Nothing is left behind in
+    the host process.
 
-    ENTREE PARTIELLE — si une etape de l'installation echoue alors que les
-    precedentes ont reussi, tout ce qui a ete pose est retire avant que
-    l'erreur ne remonte. Et si ce nettoyage echoue a son tour, les deux erreurs
-    sont conservees dans un groupe, **entree d'abord** — meme politique que
-    `__exit__`, et pour la meme raison : aucune erreur ne doit disparaitre.
+    PARTIAL ENTRY: if an installation step fails after earlier ones succeeded, everything
+    installed is removed before the error propagates. If that cleanup fails in turn, both
+    errors are kept in a group, entry error first. This is the same policy as `__exit__`, for
+    the same reason: no error may disappear.
 
-    FIL PRINCIPAL — `signal.signal` comme `signal.set_wakeup_fd` echouent
-    ailleurs. La verification est faite AVANT toute allocation, pour ne rien
-    laisser derriere en cas de refus.
+    MAIN THREAD: `signal.signal` and `signal.set_wakeup_fd` both fail elsewhere. The check is
+    made before any allocation, so that a refusal leaves nothing behind.
 
-    PAS DE RESEAU — `socket.socketpair()` cree deux extremites locales
-    appariees, jamais publiees, jamais joignables de l'exterieur. C'est un
-    tuyau interne, pas un port ouvert.
+    NO NETWORK: `socket.socketpair()` creates two paired local endpoints, never published and
+    never reachable from outside. It is an internal pipe, not an open port.
     """
 
     def __init__(self, watched: Sequence[int] = WATCHED_SIGNALS) -> None:
@@ -299,19 +275,18 @@ class SignalScope:
         self._previous_handlers: dict[int, object] = {}
         self._previous_fd: int | None = None
 
-    # -- entree ---------------------------------------------------------------
+    # -- entry ----------------------------------------------------------------
 
     def __enter__(self) -> Wakeup:
         if threading.current_thread() is not threading.main_thread():
             raise RuntimeError(
-                "la portee de signaux exige le fil principal : signal.signal et "
-                "signal.set_wakeup_fd n'y fonctionnent pas autrement"
+                "the signal scope requires the main thread: signal.signal and "
+                "signal.set_wakeup_fd do not work elsewhere"
             )
         sender, receiver_end = socket.socketpair()
         try:
-            # `set_wakeup_fd` exige un descripteur non bloquant ; il ne le
-            # verifie pas, c'est donc a l'appelant de le garantir. Le recepteur
-            # l'est aussi, pour que le drainage ne bloque jamais.
+            # `set_wakeup_fd` requires a non-blocking descriptor, which the caller must
+            # guarantee. The receiver is non-blocking too, so that draining never blocks.
             sender.setblocking(False)
             receiver_end.setblocking(False)
             self._previous_fd = signal.set_wakeup_fd(sender.fileno())
@@ -319,11 +294,10 @@ class SignalScope:
                 self._previous_handlers[signum] = signal.getsignal(signum)
                 signal.signal(signum, _noop_handler)
         except BaseException as entry:
-            # Meme politique que `__exit__`, pour la meme raison : ni l'erreur
-            # d'entree ni celle du nettoyage ne doit etre perdue, et l'erreur
-            # d'entree reste la premiere. Sans ce groupe, l'erreur de nettoyage
-            # deviendrait l'exception principale et l'entree ne survivrait que
-            # dans `__context__` — reproduit avant d'etre corrige.
+            # Same policy as `__exit__`, for the same reason: neither the entry error nor
+            # the cleanup error may be lost, and the entry error stays first. Without this
+            # group, the cleanup error would become the main exception and the entry error
+            # would survive only in `__context__` (reproduced before being fixed).
             self._sender, self._receiver_sock = sender, receiver_end
             try:
                 self._restore()
@@ -337,7 +311,7 @@ class SignalScope:
         self._clock = WakeupClock(stop, receiver_end)
         return Wakeup(stop=stop, clock=self._clock)
 
-    # -- sortie ---------------------------------------------------------------
+    # -- exit -----------------------------------------------------------------
 
     def __exit__(
         self,
@@ -345,25 +319,22 @@ class SignalScope:
         exc: BaseException | None,
         trace: TracebackType | None,
     ) -> Literal[False]:
-        """Restaure tout, et ne perd jamais une erreur.
+        """Restores everything, and never loses an error.
 
-        Politique alignee sur celle de C8, et non inventee ici :
+        The policy is aligned with that of C8, not invented here:
 
-        - si la restauration reussit, l'exception du corps poursuit sa route ;
-        - si la restauration echoue seule, son erreur remonte telle quelle ;
-        - si les deux echouent, un groupe porte les deux, dans l'ordre : erreur
-          du corps d'abord, erreur de restauration ensuite.
+        - if restoration succeeds, the exception from the body propagates;
+        - if only restoration fails, its error propagates as is;
+        - if both fail, a group carries both, in order: body error first, then restoration
+          error.
 
-        Le groupe est construit avec `BaseExceptionGroup` et non avec
-        `ExceptionGroup`, parce que le corps peut sortir sur une
-        `BaseException` — `SystemExit`, par exemple. `ExceptionGroup` refuse
-        alors de l'imbriquer et leve `TypeError`, ce qui **perdrait**
-        l'exception d'origine.
+        The group is built with `BaseExceptionGroup` and not `ExceptionGroup`, because the body
+        may exit with a `BaseException` such as `SystemExit`. `ExceptionGroup` would refuse to
+        nest it and raise `TypeError`, losing the original exception.
 
-        Ce choix ne change rien au cas courant : `BaseExceptionGroup` rend un
-        `ExceptionGroup` des lors que tous ses membres sont des `Exception`.
-        Le type observe reste donc celui d'avant quand les deux erreurs sont
-        ordinaires, et devient `BaseExceptionGroup` seulement lorsqu'il le faut.
+        This changes nothing in the common case: `BaseExceptionGroup` returns an
+        `ExceptionGroup` when all its members are `Exception`s. The observed type is a
+        `BaseExceptionGroup` only when it has to be.
         """
         try:
             self._restore()
@@ -376,19 +347,19 @@ class SignalScope:
         return False
 
     def _restore(self) -> None:
-        """Tente TOUTES les etapes, meme si l'une echoue, puis groupe les echecs."""
+        """Attempts every step, even if one fails, then groups the failures."""
         failures: list[Exception] = []
 
         for step_name in (self._close_selector, self._remove_handlers,
                       self._remove_wakeup_fd, self._close_sockets):
             try:
                 step_name()
-            except Exception as error:  # pragma: no cover - defense en profondeur
+            except Exception as error:  # pragma: no cover - defence in depth
                 failures.append(error)
 
         if len(failures) == 1:
             raise failures[0]
-        if failures:  # pragma: no cover - defense en profondeur
+        if failures:  # pragma: no cover - defence in depth
             raise ExceptionGroup(_RESTORE_FAILED, failures)
 
     def _close_selector(self) -> None:
@@ -415,57 +386,55 @@ class SignalScope:
 
 
 def logical_result(cause: signal.Signals | None) -> int:
-    """Traduit la cause d'arret en resultat logique.
+    """Translates the stop cause into a logical result.
 
-    `SIGINT` rend `130` — convention Unix pour un arret demande par
-    l'utilisateur — ; tout le reste rend `0`. Aucune autre valeur n'est
-    inventee : une panne ne passe pas par ici, elle remonte en exception.
+    `SIGINT` gives `130`, the Unix convention for a user-requested stop; everything else
+    gives `0`. No other value is invented: a failure does not come through here, it
+    propagates as an exception.
     """
     if cause == signal.SIGINT:
         return CODE_INTERRUPTED
     return CODE_NORMAL_STOP
 
 
-# `TransactionSurface` N'EST PAS NOMMEE, ET POURQUOI
-#     La nommer demanderait soit un `if TYPE_CHECKING:` en tete de module --
-#     que `test_le_module_n_a_aucun_effet_de_bord_a_l_import` interdit, seuls
-#     sept types de noeuds etant admis au niveau superieur -- soit un import
-#     global de `boilerack.transaction_wiring`, qui romprait la barriere
-#     d'imports tardifs decrite ci-dessous. Le type de retour degrade donc en
-#     `Any`, et lui seul : tout ce qui est nommable reste nomme.
+# WHY `TransactionSurface` IS NOT NAMED
+#     Naming it would require either an `if TYPE_CHECKING:` at the top of the module,
+#     which `test_le_module_n_a_aucun_effet_de_bord_a_l_import` forbids (only seven node
+#     types are allowed at top level), or a global import of
+#     `boilerack.transaction_wiring`, which would break the lazy import barrier described
+#     below. The return type therefore degrades to `Any`, and only that one: everything
+#     that can be named still is.
 def _compose_transaction(
     config: RuntimeConfig,
 ) -> Callable[[PresenceMqttClient, Clock], Any] | None:
-    """Rend une fabrique de surface transactionnelle, ou `None` si non autorisee.
+    """Returns a transactional surface factory, or `None` if not authorised.
 
-    AUTORITE D'ACTIVATION — W4-E1 §6, §7.2
-        Ce module est le SEUL lieu de DECISION de composer. `enabled` faux ou
-        absent : la fonction rend `None`, aucune piece transactionnelle n'est
-        construite, et le comportement est celui d'avant W4-E2.
+    ACTIVATION AUTHORITY (W4-E1 §6, §7.2)
+        This module is the only place where the decision to compose is made. If `enabled` is
+        false or absent, the function returns `None`, no transactional part is built, and
+        behaviour is what it was before W4-E2.
 
-        `enabled` vrai signifie « la configuration autorise la composition ».
-        Cela ne fait PAS de Boilerack l'ecrivain souverain de l'installation :
-        cette question releve de W4-F, qui seul peut neutraliser l'ecrivain
-        historique et autoriser une ecriture reelle.
+        `enabled` being true means "the configuration authorises composition". It does not
+        make Boilerack the sovereign writer of the installation: that question belongs to
+        W4-F, which alone can neutralise the historical writer and authorise a real write.
 
-    IMPORTS TARDIFS, ET POURQUOI
-        Les quatre briques transactionnelles sont importees DANS la fonction. Un
-        import au niveau du module chargerait le coeur, son transport et
-        l'adaptateur d'ecriture au simple `import boilerack.lifecycle` — y
-        compris quand l'autorite est fermee. La barriere qui interdit
-        l'activation par import porte desormais sur ce module autant que sur
-        `runtime`, et ces imports tardifs sont ce qui la tient.
+    WHY THE IMPORTS ARE LAZY
+        The transactional building blocks are imported inside the function. A module-level
+        import would load the core, its transport and the write adapter on a mere
+        `import boilerack.lifecycle`, even when the authority is closed. The barrier against
+        activation by import covers this module as well as `runtime`, and these lazy imports
+        are what upholds it.
 
-    RIEN N'EST CONSTRUIT ICI
-        Cette fonction ne fabrique aucune piece : elle rend une fermeture. Les
-        constructions n'ont lieu que si `build_runtime` applique la fabrique,
-        avec le client MQTT unique qu'il vient de creer (W1 §7.5, W4-E1 §6.1).
+    NOTHING IS BUILT HERE
+        This function builds no part: it returns a closure. Construction takes place only if
+        `build_runtime` applies the factory, with the single MQTT client it has just created
+        (W1 §7.5, W4-E1 §6.1).
     """
     if not config.transaction_surface.enabled:
         return None
 
     def make(mqtt: PresenceMqttClient, clock: Clock) -> Any:
-        # Importe ici, jamais au niveau du module : voir la docstring.
+        # Imported here, never at module level: see the docstring.
         from boilerack.adapters.process_runner import SubprocessRunner
         from boilerack.adapters.evidence_sink import FileEvidenceSink
         from boilerack.adapters.vclient_write import (
@@ -476,17 +445,17 @@ def _compose_transaction(
         from boilerack.transaction_wiring import build_transaction_surface
 
         invocation = VclientWriteInvocation(config.vclient)
-        # Construire l'ecrivain ne lance AUCUN processus : `VClientCli` ne fait
-        # que retenir sa configuration et son lanceur. Seul un `write()` reel
-        # invoquerait `vclient`, et rien ne l'appelle au demarrage.
-        # `clock` est celle que `build_transaction_surface` recoit deja : aucune
-        # dependance nouvelle. Elle ne sert qu'a MESURER la duree d'une ecriture,
-        # jamais a decider (g2-observabilite-preuve.md).
-        # PUITS DE PREUVE — inerte par defaut. `evidence_dir` vaut `None` dans
-        # toute exploitation ordinaire, et aucun puits n'est alors construit :
-        # l'adaptateur ne prendra meme pas la branche de depot. La valeur vient
-        # de `config.py`, seul lecteur de l'environnement ; ce module n'en lit
-        # aucun. Voir `docs/design/g2-sortie-preuve-transport.md` §5.2.2.
+        # Building the writer launches no process: `VClientCli` merely keeps its
+        # configuration and its runner. Only an actual `write()` would invoke `vclient`,
+        # and nothing calls it at startup.
+        # `clock` is the one `build_transaction_surface` already receives: no new
+        # dependency. It is used only to measure the duration of a write, never to decide
+        # (g2-observabilite-preuve.md).
+        # Evidence sink: inert by default. `evidence_dir` is `None` in all ordinary
+        # operation, and no sink is then built: the adapter does not even take the
+        # recording branch. The value comes from `config.py`, the only reader of the
+        # environment; this module reads none. See
+        # `docs/design/g2-sortie-preuve-transport.md` §5.2.2.
         evidence = (
             None
             if config.evidence_dir is None
@@ -511,39 +480,34 @@ def _compose_transaction(
 
 
 def _transactional_mqtt_config(config: RuntimeConfig) -> MqttConfig:
-    """`MqttConfig` derive : DEUX champs changent, sept restent identiques.
+    """Derived `MqttConfig`: two fields change, seven stay identical.
 
-    NAMESPACE — W4-E1 §8.4
-        Une installation possede une seule racine de topics, et les surfaces en
-        sont des sous-arbres. La racine est celle que la surface de lecture
-        configure deja ; les topics transactionnels en sont DERIVES, avec la
-        meme validation qu'elle — `build_topic`, qui normalise le prefixe et
-        refuse un suffixe mal forme.
+    NAMESPACE (W4-E1 §8.4)
+        An installation has a single topic root, and the surfaces are subtrees of it. The
+        root is the one already configured for the read surface; the transactional topics are
+        derived from it with the same validation, `build_topic`, which normalises the prefix
+        and rejects a malformed suffix.
 
-            <racine>/telemetry/…   lecture, inchangee
-            <racine>/bridge/…      lecture, inchangee
-            <racine>/command       transactionnelle, entrant
-            <racine>/ack/<role>    transactionnelle, sortant
+            <root>/telemetry/…   read, unchanged
+            <root>/bridge/…      read, unchanged
+            <root>/command       transactional, inbound
+            <root>/ack/<role>    transactional, outbound
 
-        Le segment `/<role>` est ajoute par le coeur ; ce module ne fournit que
-        le prefixe.
+        The core adds the `/<role>` segment; this module supplies only the prefix.
 
-        Les defauts `"boilerack/command"` et `"boilerack/ack"` de `MqttConfig`
-        deviennent des defauts de BIBLIOTHEQUE : legitimes pour un test qui
-        construit une configuration sans composition, jamais l'autorite runtime.
+        The defaults `"boilerack/command"` and `"boilerack/ack"` of `MqttConfig` become
+        library defaults: legitimate for a test that builds a configuration without
+        composition, never the runtime authority.
 
-    UNE SEULE IDENTITE DE CONNEXION — W1 §7.5, W4-E1 §8.4
-        Ce derive ne change QUE `command_topic` et `ack_topic_prefix`. Les sept
-        autres champs de `MqttConfig` — hote, port, identifiant client,
-        keepalive, identifiants d'authentification, TLS — sont preserves a
-        l'identique ; un test les compare un a un, nommement. Il ne produit donc
-        ni second client, ni second
-        `client_id`, ni seconde connexion — ce que l'interdiction de W1 §7.5
-        protege reellement, sa propre clause de portee disant qu'« il existe un
-        seul objet client en runtime ».
+    A SINGLE CONNECTION IDENTITY (W1 §7.5, W4-E1 §8.4)
+        This derived configuration changes only `command_topic` and `ack_topic_prefix`. The
+        other seven `MqttConfig` fields (host, port, client identifier, keepalive,
+        authentication credentials, TLS) are preserved exactly; a test compares them one by
+        one, by name. It therefore creates no second client, no second `client_id` and no
+        second connection. That is what the prohibition of W1 §7.5 actually protects, its own
+        scope clause stating that "there is a single client object at runtime".
 
-        L'unique client reste celui de `build_runtime`, et la surface le recoit
-        tel quel.
+        The only client remains that of `build_runtime`, and the surface receives it as is.
     """
     root = config.read_surface.prefix
     return replace(
@@ -558,29 +522,27 @@ def run_lifecycle(
     *,
     watched: Sequence[int] = WATCHED_SIGNALS,
 ) -> int:
-    """Assemble, execute jusqu'a l'arret demande, et rend le resultat logique.
+    """Assembles, runs until a stop is requested, and returns the logical result.
 
-    Prend une `RuntimeConfig` **deja construite** : C9 ne lit aucune source de
-    configuration et n'invente aucun nom de cle publique.
+    Takes an already built `RuntimeConfig`: C9 reads no configuration source and invents no
+    public key name.
 
-    Sequence :
+    Sequence:
 
-        portee de signaux ouverte
-            build_runtime(config, stop, clock=horloge interruptible)
-            runtime.runner.run()          <- C8 gere start / boucle / stop
-        portee refermee, tout restaure
-        resultat logique calcule a partir de la premiere cause
+        signal scope opened
+            build_runtime(config, stop, clock=interruptible clock)
+            runtime.runner.run()          <- C8 handles start / loop / stop
+        scope closed, everything restored
+        logical result computed from the first cause
 
-    RESULTAT — `0` pour un retour normal ou un arret demande par `SIGTERM`,
-    `130` pour un arret demande par `SIGINT`. Ce n'est pas un code de sortie de
-    processus : c'est a l'appelant d'en faire un s'il le souhaite.
+    RESULT: `0` for a normal return or a stop requested by `SIGTERM`, `130` for a stop
+    requested by `SIGINT`. This is not a process exit code: the caller may turn it into one.
 
-    PANNE — rien n'est masque ni traduit. Une exception levee par C8 traverse
-    avec son identite, `ExceptionGroup` compris. Elle n'est jamais convertie en
-    resultat logique : un arret demande et une panne ne doivent pas se
-    confondre.
+    FAILURE: nothing is masked or translated. An exception raised by C8 passes through with
+    its identity, `ExceptionGroup` included. It is never converted into a logical result: a
+    requested stop and a failure must not be confused.
 
-    FIL PRINCIPAL requis.
+    Must be called from the main thread.
     """
     with SignalScope(watched) as wakeup:
         runtime: Runtime = build_runtime(
@@ -590,9 +552,8 @@ def run_lifecycle(
             transaction_factory=_compose_transaction(config),
         )
         runtime.runner.run()
-        # Drainage ULTIME avant de conclure. Un signal peut arriver apres le
-        # dernier point de controle du runner — pendant `stop()`, par exemple —
-        # et il doit tout de meme etre rapporte. Sans cela, le resultat logique
-        # dependrait du nombre d'interrogations faites par le runner.
+        # Final drain before concluding. A signal may arrive after the runner's last
+        # checkpoint, for example during `stop()`, and must still be reported. Otherwise the
+        # logical result would depend on how many times the runner queried the state.
         wakeup.stop.drain()
         return logical_result(wakeup.stop.cause)

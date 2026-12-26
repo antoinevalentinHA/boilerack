@@ -554,7 +554,7 @@ def test_preserver_la_configuration_est_un_succes_signale(
     target.write_bytes(b"a moi\n")
     outcome, _, _ = _installer(checkout, synthetique, systeme)
     assert outcome.code == install.CODE_SUCCESS
-    assert any("preservee" in message for message in outcome.messages)
+    assert any("preserved" in message for message in outcome.messages)
 
 
 # ---------------------------------------------------------------------------
@@ -692,7 +692,7 @@ def test_l_identite_est_declaree(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     outcome, _, _ = _installer(checkout, synthetique, systeme)
-    assert _actes(outcome, "group") == {install.GROUP: "cree si absent"}
+    assert _actes(outcome, "group") == {install.GROUP: "created if absent"}
     assert _actes(outcome, "user") == {
         install.USER: install.SHELL_UNRESOLVED
     }
@@ -1260,7 +1260,7 @@ def test_main_rend_deux_et_n_affiche_pas_de_trace(
     )
     assert code == install.CODE_REFUSED
     capture = capsys.readouterr()
-    assert "refus" in capture.err
+    assert "refused:" in capture.err
     assert "Traceback" not in capture.err
 
 
@@ -1276,7 +1276,7 @@ def test_main_restitue_les_actes(
     sortie = capsys.readouterr().out
     for cmd in install.HUMAN_STEPS_INSTALL:
         assert cmd in sortie
-    assert "declares, non executes" in sortie
+    assert "declared, not executed" in sortie
     assert install.CONFIG_PATH in sortie
 
 
@@ -1290,7 +1290,7 @@ def test_main_ne_pretend_pas_que_la_configuration_est_prete(
         build_venv=DoubleVenv(synthetique),
         apply_acts=DoubleActes(),
     )
-    assert "relisez-la avant tout demarrage" in capsys.readouterr().out
+    assert "review it before starting the service" in capsys.readouterr().out
 
 
 def test_la_grille_de_codes_est_celle_du_contrat() -> None:
@@ -1650,7 +1650,7 @@ def _appliquer(monkeypatch, acts, root, presents, echouer_sur=None):
 def _actes_identite(shell: str = "/x/nologin"):
     return (
         install.SystemAct(
-            kind="group", target=install.GROUP, value="cree si absent"
+            kind="group", target=install.GROUP, value="created if absent"
         ),
         install.SystemAct(
             kind="user", target=install.USER, value=shell
@@ -1779,7 +1779,7 @@ def test_installation_refuse_un_opt_symbolique_vers_l_exterieur(
     with pytest.raises(install.PreconditionRefused) as refusal:
         _installer(checkout, synthetique, systeme)
 
-    assert "n'est pas sous la racine" in str(refusal.value)
+    assert "is not under root" in str(refusal.value)
     assert (dehors / "venv" / "TEMOIN").is_file(), "rien ne doit avoir ete supprime"
 
 

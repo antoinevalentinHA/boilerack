@@ -1,13 +1,12 @@
-"""Abstraction d'horloge.
+"""Clock abstraction.
 
-Le futur coeur transactionnel ne doit jamais appeler directement l'horloge
-systeme : il recoit une `Clock`. Cela rend les TTL, budgets et temporisations
-testables de facon totalement deterministe.
+The transactional core must never call the system clock directly: it is given a
+`Clock`. This makes TTLs, budgets and delays testable in a fully deterministic
+way.
 
-Ce module ne contient que l'interface `Clock` et son implementation reelle
-`SystemClock`. L'horloge virtuelle utilisee dans les tests vit dans
-`boilerack.testing.fake_clock`, pour qu'aucun code de production ne depende du
-code de test.
+This module contains only the `Clock` interface and its real implementation,
+`SystemClock`. The virtual clock used in tests lives in
+`boilerack.testing.fake_clock`, so that no production code depends on test code.
 """
 
 from __future__ import annotations
@@ -19,54 +18,53 @@ from typing import Protocol, runtime_checkable
 
 
 def check_duration(seconds: float, *, op: str) -> float:
-    """Valide une duree en secondes destinee a une horloge.
+    """Validate a duration in seconds intended for a clock.
 
-    Refuse toute valeur non finie (`NaN`, `+Inf`, `-Inf`) et toute valeur
-    negative. Renvoie la duree en `float` si elle est acceptable. Centralise la
-    garde pour que l'horloge reelle et l'horloge virtuelle refusent EXACTEMENT
-    les memes entrees.
+    Refuses any non-finite value (`NaN`, `+Inf`, `-Inf`) and any negative value.
+    Returns the duration as a `float` if acceptable. The guard is centralised so
+    that the real clock and the virtual clock refuse exactly the same inputs.
     """
     value = float(seconds)
     if math.isnan(value):
-        raise ValueError(f"{op} n'accepte pas NaN comme duree : {seconds!r}")
+        raise ValueError(f"{op} does not accept NaN as a duration: {seconds!r}")
     if math.isinf(value):
-        raise ValueError(f"{op} n'accepte pas une duree infinie : {seconds!r}")
+        raise ValueError(f"{op} does not accept an infinite duration: {seconds!r}")
     if value < 0:
-        raise ValueError(f"{op} n'accepte pas une duree negative : {seconds!r}")
+        raise ValueError(f"{op} does not accept a negative duration: {seconds!r}")
     return value
 
 
 @runtime_checkable
 class Clock(Protocol):
-    """Frontiere temporelle minimale.
+    """Minimal time boundary.
 
-    Trois responsabilites, volontairement separees :
+    Three deliberately separate responsibilities:
 
-    - `now()` : instant mural, en UTC explicite, pour horodater et comparer des
-      echeances absolues (`expires_at`) ;
-    - `monotonic()` : compteur monotone, jamais affecte par un reglage d'horloge,
-      pour mesurer des durees et tenir des budgets ;
-    - `sleep()` : ceder la main pour une duree donnee.
+    - `now()`: wall-clock instant, in explicit UTC, to timestamp and to compare
+      absolute deadlines (`expires_at`);
+    - `monotonic()`: monotonic counter, never affected by a clock adjustment, to
+      measure durations and enforce budgets;
+    - `sleep()`: yield for a given duration.
     """
 
     def now(self) -> datetime:
-        """Instant courant, `datetime` aware en UTC."""
+        """Current instant, an aware `datetime` in UTC."""
         ...
 
     def monotonic(self) -> float:
-        """Valeur d'un compteur monotone en secondes. Seuls les ecarts ont un sens."""
+        """Value of a monotonic counter in seconds. Only differences are meaningful."""
         ...
 
     def sleep(self, seconds: float) -> None:
-        """Attendre `seconds` secondes. Une duree negative est refusee."""
+        """Wait `seconds` seconds. A negative duration is refused."""
         ...
 
 
 class SystemClock:
-    """Horloge reelle. Aucune logique metier : trois delegations a la stdlib.
+    """Real clock. No business logic: three delegations to the stdlib.
 
-    C'est l'implementation de production. Elle n'est jamais utilisee dans les
-    tests d'infrastructure, qui exigent le determinisme de l'horloge virtuelle.
+    This is the production implementation. It is never used in infrastructure
+    tests, which require the determinism of the virtual clock.
     """
 
     def now(self) -> datetime:
