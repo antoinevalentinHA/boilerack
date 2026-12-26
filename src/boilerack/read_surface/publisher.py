@@ -130,6 +130,7 @@ class ReadSurfacePublisher:
         reader: MeasurementReader | None = None,
         specs: Sequence[MeasurementSpec] = V1_MEASUREMENTS,
         config: ReadSurfaceConfig | None = None,
+        announcements: Sequence[tuple[str, bytes]] = (),
     ) -> None:
         # `config=None` followed by internal construction, rather than an instance as
         # default value: the dataclass is frozen, so sharing would be safe, but building
@@ -141,6 +142,10 @@ class ReadSurfacePublisher:
         self._reader = reader
         self._specs: tuple[MeasurementSpec, ...] = tuple(specs)
         self._config = config if config is not None else ReadSurfaceConfig()
+        # Opt-in `(topic, payload)` pairs describing the surface to a third party, such as
+        # MQTT Discovery. Opaque here, and empty by default: the contract's topics are then
+        # the only ones published.
+        self._announcements = tuple(announcements)
 
         # §7.4: republication must not exceed freshness. This check depends on the specs
         # actually injected, so it cannot live in the configuration alone. The rule is
@@ -216,6 +221,7 @@ class ReadSurfacePublisher:
         3. initial snapshot on `<prefix>/bridge/telemetry_status`, QoS 1, retained.
            §7.3: "After startup, before the first read: no scalar publication; snapshot
            published with `has_value: false`, `fresh: false`, `last_result: null`";
+           The announcements, if any were injected (none by default), follow it;
         4. **deadlines set**: all measurements become due immediately, the snapshot and
            the heartbeat are scheduled at `+ period`.
 
@@ -252,6 +258,8 @@ class ReadSurfacePublisher:
 
         self._publish(self._online_topic, _ONLINE)
         self._publish(self._status_topic, self._snapshot_bytes())
+        for topic, payload in self._announcements:
+            self._publish(topic, payload)
 
         now_mono = self._clock.monotonic()
         self._next_due = {spec.role: now_mono for spec in self._specs}
@@ -368,8 +376,9 @@ class ReadSurfacePublisher:
         Order, fixed at the start of the call:
 
         0. presence recovery, if a connection has been re-established since the last
-           consumption (C11): `online` is republished and nothing else, with no deadline
-           touched and no read state changed;
+           consumption (C11): `online` is republished, followed by the injected
+           announcements if any, and nothing else, with no deadline touched and no read
+           state changed;
         1. monotonic instant captured **once**: the set of due tasks no longer changes during
            the call, even if reads take time;
         2. due measurements, in specs order, read **sequentially** (C6 accepts only one
@@ -418,6 +427,9 @@ class ReadSurfacePublisher:
         # publication error joins the cycle's group like any other.
         if self._connection.consume_recovery():
             self._attempt(errors, self._online_topic, _ONLINE)
+            # Republished as well: a broker without persistence loses them on restart.
+            for topic, payload in self._announcements:
+                self._attempt(errors, topic, payload)
 
         # Per-cycle memoisation: two measurements may share a command (§4.3: both burner
         # quantities come from `getBrennerStatus`). Without this cache each would cost a

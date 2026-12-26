@@ -25,9 +25,9 @@ TWO DISJOINT SOURCES
     the closed TOML schema contains neither.
 
 CLOSED SCHEMA
-    Four tables, fourteen keys, and nothing else: `mqtt` (6), `vclient` (4),
-    `read_surface` (3), `transaction_surface` (1). Any unknown table or key is
-    refused. This strictness is legitimate because Boilerack fully owns its
+    Five tables, sixteen keys, and nothing else: `mqtt` (6), `vclient` (4),
+    `read_surface` (3), `transaction_surface` (1), `home_assistant` (2). Any
+    unknown table or key is refused. This strictness is legitimate because Boilerack fully owns its
     schema: it turns a silent typo, which would leave a setting without effect,
     into an immediate, named error.
 
@@ -54,6 +54,7 @@ from typing import Any, Callable, Final, Mapping, TypeVar
 
 from boilerack._deprecation import renamed_parameter
 from boilerack.adapters.config import MqttConfig, VclientConfig
+from boilerack.home_assistant import HomeAssistantConfig
 from boilerack.read_surface.config import ReadSurfaceConfig
 from boilerack.read_surface.measurements import check_snapshot_period
 from boilerack.runtime import RuntimeConfig, TransactionSurfaceConfig
@@ -82,14 +83,17 @@ PASSWORD_ENV_VAR: Final = "BOILERACK_MQTT_PASSWORD"
 #: `docs/design/g2-sortie-preuve-transport.md` §5.2.
 EVIDENCE_DIR_ENV_VAR: Final = "BOILERACK_G2_EVIDENCE_DIR"
 
-#: The four tables of the schema, and no other.
-_TABLES: Final = ("mqtt", "vclient", "read_surface", "transaction_surface")
+#: The five tables of the schema, and no other.
+_TABLES: Final = (
+    "mqtt", "vclient", "read_surface", "transaction_surface", "home_assistant"
+)
 
-#: The fourteen public keys, by table.
+#: The sixteen public keys, by table.
 _MQTT_KEYS: Final = ("host", "port", "client_id", "keepalive", "username", "tls")
 _VCLIENT_KEYS: Final = ("executable", "host", "port", "read_timeout_s")
 _READ_SURFACE_KEYS: Final = ("prefix", "snapshot_period_s", "heartbeat_period_s")
 _TRANSACTION_SURFACE_KEYS: Final = ("enabled",)
+_HOME_ASSISTANT_KEYS: Final = ("discovery", "discovery_prefix")
 
 #: Keys refused BY NAME in `[mqtt]`, with the reason. A dedicated message beats a
 #: generic "unknown key": whoever writes them has a precise intent and deserves to
@@ -342,6 +346,23 @@ def _read_surface(content: Mapping[str, Any]) -> ReadSurfaceConfig:
 # ---------------------------------------------------------------------------
 
 
+def _home_assistant(content: Mapping[str, Any]) -> HomeAssistantConfig:
+    """Opt-in MQTT Discovery. An absent table, or an absent key, means disabled."""
+    _check_keys("home_assistant", content, _HOME_ASSISTANT_KEYS)
+
+    arguments: dict[str, Any] = {}
+    if "discovery" in content:
+        arguments["discovery"] = _require_bool(
+            "home_assistant", "discovery", content["discovery"]
+        )
+    if "discovery_prefix" in content:
+        arguments["discovery_prefix"] = _require_str(
+            "home_assistant", "discovery_prefix", content["discovery_prefix"]
+        )
+
+    return _build("home_assistant", HomeAssistantConfig, arguments)
+
+
 def _transaction_surface(content: Mapping[str, Any]) -> TransactionSurfaceConfig:
     """Activation authority (W4-E1 §7.2, §14). CLOSED by default.
 
@@ -387,6 +408,7 @@ def load_config(path: str | os.PathLike[str]) -> RuntimeConfig:
         transaction_surface=_transaction_surface(
             _table(document, "transaction_surface")
         ),
+        home_assistant=_home_assistant(_table(document, "home_assistant")),
         evidence_dir=_read_evidence_dir(),
     )
     _check_surface(config)

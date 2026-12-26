@@ -202,7 +202,8 @@ def test_le_publieur_ne_construit_aucun_adaptateur() -> None:
 
     parametres = set(inspect.signature(ReadSurfacePublisher.__init__).parameters)
     assert parametres == {
-        "self", "mqtt", "clock", "connection", "reader", "specs", "config"
+        "self", "mqtt", "clock", "connection", "reader", "specs", "config",
+        "announcements",
     }
     source = pathlib.Path(
         inspect.getfile(ReadSurfacePublisher)
@@ -262,7 +263,10 @@ def test_config_contient_les_configurations_existantes() -> None:
     reprend aucun champ d'aucune autre structure. Ni l'un ni l'autre ne relache
     ce que ce test garde.
 
-    La liste reste FERMEE — un septieme membre fait rougir ce test.
+    `home_assistant` ajoute les reglages de MQTT Discovery, facultatif et
+    desactive par defaut : il ne reprend aucun champ non plus.
+
+    La liste reste FERMEE — un huitieme membre fait rougir ce test.
     """
     import dataclasses
 
@@ -272,7 +276,7 @@ def test_config_contient_les_configurations_existantes() -> None:
         "vclient",
         "read_surface",
         "specs",
-        "transaction_surface",
+        "transaction_surface", "home_assistant",
         "evidence_dir",
     }
     for interdit in ("host", "port", "prefix", "snapshot_period_s", "heartbeat_period_s"):

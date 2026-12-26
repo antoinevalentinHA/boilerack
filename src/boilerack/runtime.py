@@ -40,6 +40,7 @@ from boilerack.adapters.process_runner import SubprocessRunner
 from boilerack.adapters.vclient_cli import VClientCliReader
 from boilerack.clock import Clock, SystemClock
 from boilerack.connection_state import ConnectionState
+from boilerack.home_assistant import HomeAssistantConfig, build_discovery_messages
 from boilerack.read_surface.config import ReadSurfaceConfig
 from boilerack.read_surface.measurements import V1_MEASUREMENTS, MeasurementSpec
 from boilerack.read_surface.publisher import MeasurementReader, ReadSurfacePublisher
@@ -148,6 +149,8 @@ class RuntimeConfig:
     transaction_surface: TransactionSurfaceConfig = field(
         default_factory=TransactionSurfaceConfig
     )
+    #: Opt-in MQTT Discovery. Built by default, hence disabled.
+    home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
 
     def __post_init__(self) -> None:
         if not isinstance(self.mqtt, MqttConfig):
@@ -165,6 +168,11 @@ class RuntimeConfig:
             raise ValueError(
                 f"transaction_surface must be a TransactionSurfaceConfig: "
                 f"{type(self.transaction_surface).__name__}"
+            )
+        if not isinstance(self.home_assistant, HomeAssistantConfig):
+            raise ValueError(
+                f"home_assistant must be a HomeAssistantConfig: "
+                f"{type(self.home_assistant).__name__}"
             )
         object.__setattr__(self, "specs", tuple(self.specs))
 
@@ -411,6 +419,9 @@ def build_runtime(
         reader=reader,
         specs=config.specs,
         config=config.read_surface,
+        announcements=build_discovery_messages(
+            config.home_assistant, config.read_surface.prefix, config.specs
+        ),
     )
     return Runtime(
         publisher=publisher,

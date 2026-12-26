@@ -578,7 +578,8 @@ def test_lecteur_injecte_jamais_construit() -> None:
 
     parametres = set(inspect.signature(ReadSurfacePublisher.__init__).parameters)
     assert parametres == {
-        "self", "mqtt", "clock", "connection", "reader", "specs", "config"
+        "self", "mqtt", "clock", "connection", "reader", "specs", "config",
+        "announcements",
     }
 
 
