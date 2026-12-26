@@ -9,7 +9,8 @@
 [vcontrold](https://github.com/openv/vcontrold) an einem Viessmann-Heizkessel betreiben.**
 
 Boilerack beantwortet für jeden Befehl eine Frage: *Hat die Regelung den Wert übernommen?*
-Jeder Befehl hat eine Kennung und ein Ablaufdatum und endet mit einem eindeutigen Ergebnis:
+Jeder Befehl hat eine Kennung und ein Ablaufdatum und endet im Normalfall mit einem
+eindeutigen Ergebnis:
 
 ```text
 → boiler/command              {"request_id":"6f0c…","role":"dhw_setpoint","value":50, …}
@@ -17,7 +18,7 @@ Jeder Befehl hat eine Kennung und ein Ablaufdatum und endet mit einem eindeutige
 ← boiler/ack/dhw_setpoint     {"request_id":"6f0c…","status":"applied"}
 ```
 
-`applied` bedeutet: Der neue Wert wurde aus der Regelung **zurückgelesen**. Andernfalls
+`applied` bedeutet: Der gewünschte Wert wurde aus der Regelung **zurückgelesen**. Andernfalls
 lautet das Ergebnis `rejected` (abgelehnt, mit Grund) oder `timeout` (nicht bestätigt).
 
 Zusätzlich werden zehn Messwerte veröffentlicht, jeweils mit der Angabe, ob sie noch
@@ -47,8 +48,10 @@ unter [Evidence](../evidence.md) (Englisch).
 
 - `vcontrold` läuft und liest Ihre Heizung aus. Boilerack installiert es nicht; siehe das
   [openv-Wiki](https://github.com/openv/openv/wiki).
-- ein MQTT-Broker, zum Beispiel Mosquitto;
-- Python 3.11 oder neuer auf dem Rechner mit `vclient`;
+- ein MQTT-Broker, zum Beispiel Mosquitto, und dessen Zugangsdaten;
+- Python 3.11 oder neuer auf dem Rechner mit `vclient`, also Raspberry Pi OS 12 (Bookworm)
+  oder neuer, sowie `sudo apt install git python3-venv`;
+- Internetzugang während der Installation und bei Aktualisierungen;
 - folgende Befehle in der `vito.xml`:
 
 | Lesen | Schreiben (nur falls aktiviert) |
@@ -77,6 +80,9 @@ python3 -m venv .venv && .venv/bin/pip install .
 cat > demo.toml <<'EOF'
 [mqtt]
 host = "localhost"
+client_id = "boilerack-demo"
+[read_surface]
+prefix = "boiler-demo"
 [vclient]
 executable = "examples/simulator/vclient"
 EOF
@@ -84,7 +90,10 @@ EOF
 .venv/bin/boilerack --config demo.toml
 ```
 
-In einem zweiten Terminal: `mosquitto_sub -h localhost -t 'boiler/#' -v`
+In einem zweiten Terminal: `mosquitto_sub -h localhost -t 'boiler-demo/#' -v`
+
+Das eigene Präfix ist Absicht: Simulierte Werte dürfen nie zwischen echten erscheinen.
+Aufräumen: `mosquitto_sub -h localhost -t 'boiler-demo/#' --remove-retained -W 2`
 
 ## Installation als Dienst
 
@@ -152,21 +161,34 @@ Vollständige Liste: [Configuration](../configuration.md) (Englisch).
 Die Grenzen stammen aus der Vorgängerlösung, nicht vom Hersteller. Werte außerhalb werden
 abgelehnt, niemals angepasst.
 
+> **Auch innerhalb dieser Grenzen kann ein Wert schaden.** Eine zu hohe Heizkennlinie kann
+> eine Fußbodenheizung überhitzen, zu heißes Wasser verbrühen, zu niedrige
+> Warmwassertemperaturen sind hygienisch bedenklich. Legen Sie eigene, engere Grenzen fest.
+>
+> Ist ein Messwert zehnmal zu groß oder zu klein, verwendet Ihre Regelung eine andere
+> Einheit: **Schreiben dann nicht einschalten.**
+
 | Ergebnis | Bedeutung |
 |---|---|
 | `accepted` | verstanden, aber noch nichts geschrieben |
-| `applied` | geschrieben und mit dem gewünschten Wert zurückgelesen |
+| `applied` | der zurückgelesene Wert ist der gewünschte |
 | `rejected` | abgelehnt; der Grund steht in `reason` |
-| `timeout` | möglicherweise geschrieben, aber nicht bestätigt |
+| `timeout` | nicht bestätigt: geschrieben, nicht geschrieben, oder noch ausstehend |
 
 Wichtig:
 
 - Jeder Befehl braucht eine **neue** UUID (Version 4) als `request_id`.
-- Befehle niemals mit `retain` senden.
+- Befehle niemals mit `retain` senden und das Ablaufdatum höchstens etwa eine Minute in die
+  Zukunft legen: Sonst können sie nach einem Neustart erneut ausgeführt werden.
+- Befehle **einzeln** senden und jeweils das Ergebnis abwarten.
+- Nach `timeout` oder ohne Antwort nicht einfach wiederholen, sondern zuerst den Wert
+  ablesen. `vcontrold` kann den Befehl auch später noch ausführen.
+- Jeden der vier Werte zuerst einzeln und von Hand testen, mit einem kleinen Schritt:
+  [Anleitung](../operations.md#open-the-command-path) (Englisch).
 - Die Uhren beider Rechner müssen per NTP synchronisiert sein, sonst gelten Befehle als
   abgelaufen (`expired`).
-- Mit den Standardwerten kann ein Befehl bis zu etwa 30 Sekunden warten. Mit
-  `heartbeat_period_s = 5` beginnt er deutlich früher.
+- Ein einzelner Befehl beginnt meist nach wenigen Sekunden, ausnahmsweise nach bis zu 30.
+  Mit `heartbeat_period_s = 5` geht es schneller.
 - Schützen Sie `boiler/command` durch Zugriffsrechte (ACL) im Broker.
 - Boilerack wiederholt einen Schreibvorgang niemals selbstständig.
 
@@ -174,7 +196,7 @@ Genaues Format: [MQTT interface](../mqtt.md#commands) (Englisch).
 
 ## Home Assistant
 
-Drei voneinander unabhängige Möglichkeiten:
+Drei Möglichkeiten; die beiden Pakete erfordern Home Assistant **2025.4 oder neuer**:
 
 1. **Discovery** (`discovery = true`): Die Messwerte erscheinen automatisch, nur lesend.
 2. **Überwachung**:
@@ -182,7 +204,8 @@ Drei voneinander unabhängige Möglichkeiten:
    den Ordner `packages` kopieren.
 3. **Bestätigte Befehle**: zusätzlich
    [`boilerack_commands.yaml`](../../examples/home-assistant/boilerack_commands.yaml)
-   kopieren. **Diese Datei schreibt in die Heizung.**
+   kopieren. **Diese Datei schreibt in die Heizung.** Passen Sie vorher `min` und `max` der
+   Schieberegler an.
 
 ```yaml
 - action: script.boilerack_set
@@ -202,8 +225,10 @@ Drei voneinander unabhängige Möglichkeiten:
 |---|---|
 | Dienst endet mit Status `2` | Konfiguration fehlerhaft; das Protokoll nennt den Schlüssel |
 | Dienst startet alle 10 s neu (Status `1`) | meist ist der Broker nicht erreichbar |
-| `online`, aber Status `unavailable` | `vcontrold` antwortet nicht |
-| Status `degraded` | ein Befehl fehlt in der `vito.xml` oder wird von der Regelung abgelehnt |
+| `Not authorized` im Protokoll | Benutzername oder Passwort falsch |
+| `launch failed` im Protokoll | falscher Pfad in `executable` |
+| `daemon_unreachable` | `vcontrold` läuft nicht oder ist nicht erreichbar |
+| `unsupported_command` / `unknown_command` | der Befehl fehlt in der `vito.xml` |
 | Befehle ohne jede Antwort | Schreiben nicht aktiviert oder falsches Präfix |
 | `expired` | Uhren nicht synchron oder Ablaufzeit zu kurz |
 

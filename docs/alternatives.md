@@ -13,6 +13,7 @@ and we may have missed something: corrections are welcome.
 | `vcontrold` packaged as a Home Assistant add-on | [homeassistant-vcontrol](https://github.com/Alexandre-io/homeassistant-vcontrol) |
 | An E3-generation appliance | [open3e](https://github.com/open3e/open3e) |
 | No local hardware | the [ViCare integration](https://www.home-assistant.io/integrations/vicare) of Home Assistant (cloud) |
+| MQTT over `vcontrold`, with any command and Docker images | [vcontrold-mqttd](https://github.com/tma/vcontrold-mqttd) |
 | Your own program on `vcontrold` | [vcontrold](https://github.com/openv/vcontrold) and its `vclient` |
 | **A definite outcome for each command, over `vcontrold`** | **Boilerack** |
 

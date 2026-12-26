@@ -9,11 +9,14 @@ one possible client. Nothing here is required, and the three parts are independe
 | [Supervision package](#2-supervision) | a "ready" sensor, the cause of a fault, an alert | never |
 | [Command package](#3-confirmed-commands) | one script and four sliders, with the verdict | **yes** |
 
-You need the MQTT integration, connected to the same broker as Boilerack.
+You need the MQTT integration, connected to the same broker as Boilerack, and Home Assistant
+**2025.4 or later** for the packages. Earlier versions load the command package without an
+error, write to the boiler, and lose the verdict.
 
 **Status of these files.** They were run in Home Assistant 2026.2.3 against Boilerack and a
 *simulated* `vclient`: entities, the four writes, refusals, an unconfirmed write,
-simultaneous calls, stopping and restarting Boilerack. They have not been run as they are
+simultaneous calls, another client answering at the same time, stopping and restarting
+Boilerack. They have not been run as they are
 against a real boiler. The mechanism (guard, correlated verdict) comes from the
 maintainer's own Home Assistant configuration,
 [Arsenal](https://github.com/antoinevalentinHA/arsenal) (in French), which has driven the
@@ -57,11 +60,13 @@ homeassistant:
 |---|---|
 | `binary_sensor.boilerack_ready` | everything needed before sending a command is true |
 | `binary_sensor.boilerack_online` | Boilerack is connected to the broker |
-| `binary_sensor.boilerack_alive` | heartbeats are arriving: the main loop is running |
-| `sensor.boilerack_status` | `ok`, `degraded` or `unavailable`, with every freshness as an attribute |
-| `sensor.boilerack_chain_cause` | why the chain is not `ok` |
+| `binary_sensor.boilerack_fault` | not ready, or a reading out of date, for five minutes |
+| `sensor.boilerack_stale_readings` | how many readings are out of date; `details` says which, and why |
+| `sensor.boilerack_status` | outcome of the last reading cycle, with every freshness as an attribute |
 
-A notification appears when a fault lasts, and disappears when it ends.
+A notification appears when a fault has lasted five minutes, even if Boilerack was never seen,
+and disappears when it ends. If your boiler lacks one of the commands, the fault is permanent:
+remove that role from `sensor.boilerack_stale_readings`.
 
 `sensor.boilerack_status` changes at every snapshot. You may want to exclude it from the
 recorder.
@@ -70,10 +75,11 @@ recorder.
 
 | You see | Look at |
 |---|---|
+| online `unknown` | the topic prefix, then whether Boilerack ever started |
 | online `off` | the Boilerack service, then the broker |
-| online `on`, alive `off` | Boilerack is stuck or in a long operation: its log |
-| status `unavailable` or `degraded` | the cause, then `vcontrold`, then the Optolink head |
-| everything `on`, ready `off` | the clocks: they differ by more than 90 seconds |
+| `details`: one reading, `unsupported_command` | that command is missing from your `vito.xml` |
+| `details`: several readings | the cause given, then `vcontrold`, then the Optolink head |
+| online `on`, ready `off`, no stale reading | the clocks: they differ by more than 10 seconds |
 
 Boilerack reconnects to the broker, and resumes reading when `vcontrold` returns, without
 being restarted.
@@ -101,7 +107,9 @@ Prerequisites:
 5. **no other automatic writer**: another bridge, a schedule in ViCare, a second automation.
 
 Copy [`boilerack_commands.yaml`](../examples/home-assistant/boilerack_commands.yaml) next to
-the first file. Remove the roles you do not want to write.
+the first file. Remove the roles you do not want to write, and **narrow `min` and `max` of each
+slider** to what your installation accepts, for example if you have underfloor heating.
+[Test each value once](operations.md#open-the-command-path) before any automation uses it.
 
 You get four sliders and one script, usable in your automations:
 
@@ -120,11 +128,18 @@ You get four sliders and one script, usable in your automations:
 
 | `result.status` | Meaning | What to do |
 |---|---|---|
-| `applied` | read back from the controller | nothing |
-| `rejected` | refused, see `result.reason` | fix the value; do not repeat it |
-| `timeout` | written, not confirmed | look at the next reading, then decide |
-| `no_verdict` | no answer within 90 s | look at Boilerack; the command has expired |
-| `not_sent` | Boilerack was not ready | wait for `binary_sensor.boilerack_ready` |
+| `applied` | the controller holds the requested value | nothing |
+| `rejected` | refused, nothing written: see `result.reason` | `expired`: check the clocks. `bridge_unavailable`: try later. Otherwise fix the value |
+| `timeout` | not confirmed: written, not written, or [still to come](mqtt.md#verdicts) | look at the next reading, then decide |
+| `no_verdict` | no answer within 90 s; the value may have been written | look at Boilerack, then at the next reading |
+| `not_sent` | nothing was sent | `not_ready`: wait. `invalid_value`, `unknown_role`: fix the call |
+
+- Commands are sent one at a time. Beyond ten waiting calls, Home Assistant drops the next one
+  and returns an empty result: use `result.status | default('not_sent')` if that can happen.
+- **After a success, a slider shows the old value until the next reading**, up to a minute
+  later. Do not move it again.
+- Home Assistant 2026.10 and later reserve `mqtt.publish` to **administrators**. For other
+  users nothing is sent and the result is `no_verdict`. An automation that starts by itself is not affected.
 
 ### Retrying
 
@@ -132,7 +147,7 @@ The script never retries. If an automation should, these rules have served the r
 installation well:
 
 - once only, and only after `timeout` or `no_verdict`, never after `rejected`;
-- after about 30 seconds, and only if `binary_sensor.boilerack_ready` is `on`;
+- after a new reading, at least a minute later, and only if `binary_sensor.boilerack_ready` is `on`;
 - with the value wanted *at that moment*, through the same decision as the first time;
 - cancelled if a newer command was sent meanwhile;
 - not for the heating curve: a failure there deserves a look.

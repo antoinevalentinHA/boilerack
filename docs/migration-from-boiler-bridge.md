@@ -23,7 +23,8 @@ Carried out on 4 September 2026:
 
 1. place the drop-in, then `systemctl daemon-reload`;
 2. `systemctl enable boilerack.service`;
-3. `systemctl disable boiler_bridge.service`;
+3. point any supervisor that restarts the old bridge to the new one, otherwise it would bring
+   it back, then `systemctl disable boiler_bridge.service`;
 4. `systemctl start boilerack.service`, which stops the other bridge;
 5. set `[transaction_surface] enabled = true` and restart Boilerack.
 

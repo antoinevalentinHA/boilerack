@@ -39,8 +39,8 @@ old ones along the way.
 
 - **Never claim more than was observed.** Say whether a statement comes from real hardware,
   a simulation or a document. See [Evidence](docs/evidence.md).
-- **Never weaken a write guarantee**: refuse rather than adjust, write at most once, no
-  silent retry, `applied` only after reading the value back.
+- **Never weaken a write guarantee**: refuse rather than adjust, one write per accepted
+  command, no silent retry, `applied` only after reading the value back.
 - Topics, payloads, reasons, configuration keys and exit codes are a public interface.
   Discuss a change in an issue first, and record it in the changelog.
 - A new writable value needs its limits with their source, and a record of a write, a

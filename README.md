@@ -9,7 +9,7 @@ English · [Deutsch](docs/de/README.md)
 
 Most bridges send a value to the boiler and hope. Boilerack answers one question for
 every command: *did the boiler controller take it?* Each command carries an identifier and
-an expiry date, and ends with a verdict:
+an expiry date, and normally ends with a verdict:
 
 ```text
 → boiler/command              {"request_id":"6f0c…","role":"dhw_setpoint","value":50, …}
@@ -17,8 +17,8 @@ an expiry date, and ends with a verdict:
 ← boiler/ack/dhw_setpoint     {"request_id":"6f0c…","status":"applied"}
 ```
 
-`applied` means that the new value was **read back** from the controller. Anything else is
-`rejected`, with a reason, or `timeout`, when the write could not be confirmed.
+`applied` means that the requested value was **read back** from the controller. Otherwise the
+verdict is `rejected`, with a reason, or `timeout`, when nothing could be confirmed.
 
 It also publishes ten readings with their freshness, so that a consumer can tell a current
 value from an old one.
@@ -50,7 +50,8 @@ boiler from what was only simulated or read in documents.
 
 ## Try it without a boiler
 
-You need Python 3.11 or later and an MQTT broker. A simulator stands in for `vclient`:
+You need git, Python 3.11 or later with `venv` (on Debian or Raspberry Pi OS:
+`apt install git python3-venv`) and an MQTT broker. A simulator stands in for `vclient`:
 
 ```sh
 git clone https://github.com/antoinevalentinHA/boilerack
@@ -60,6 +61,9 @@ python3 -m venv .venv && .venv/bin/pip install .
 cat > demo.toml <<'EOF'
 [mqtt]
 host = "localhost"
+client_id = "boilerack-demo"
+[read_surface]
+prefix = "boiler-demo"
 [vclient]
 executable = "examples/simulator/vclient"
 EOF
@@ -67,7 +71,12 @@ EOF
 .venv/bin/boilerack --config demo.toml
 ```
 
-In another terminal: `mosquitto_sub -h localhost -t 'boiler/#' -v`.
+In another terminal: `mosquitto_sub -h localhost -t 'boiler-demo/#' -v`. If your broker asks
+for a login, add `username` under `[mqtt]` and set `BOILERACK_MQTT_PASSWORD`.
+
+The demonstration has its own prefix and client id on purpose: simulated values must never
+appear among real ones. To erase what it leaves on the broker:
+`mosquitto_sub -h localhost -t 'boiler-demo/#' --remove-retained -W 2`.
 
 ## Install
 
@@ -96,7 +105,9 @@ troubleshooting, updating and removal.
   is one explicit line of configuration.
 - Four values can be written, within fixed limits. Out-of-range values are refused, never
   adjusted.
-- A command is written at most once. Boilerack never retries by itself.
+- Boilerack never retries a write by itself, and does not write a command twice while it
+  runs. A **retained** command, or one with a distant expiry date, can be executed again
+  after a restart: [never send those](docs/mqtt.md#writing-a-correct-client).
 - Boilerack does not replace any safety function of the boiler, and must never be the only
   thing that protects a house from frost.
 

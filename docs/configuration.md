@@ -10,21 +10,21 @@ Types are strict: `port = "1883"` is an error.
 
 | Key | Default | |
 |---|---|---|
-| `host` | **required** | broker name or address |
+| `host` | **required** | broker name or address, without `mqtt://` or port |
 | `port` | `1883` | |
 | `client_id` | `"boilerack"` | must be unique on the broker |
 | `keepalive` | `60` | seconds |
 | `username` | none | |
-| `tls` | `false` | TLS with the system certificate store |
+| `tls` | `false` | TLS with the system certificate store. Also set `port`, usually `8883`. A private authority must be added to the system store |
 
 The password is never written in this file, and a `password` key is refused. Set the
-environment variable `BOILERACK_MQTT_PASSWORD` instead.
+environment variable `BOILERACK_MQTT_PASSWORD` instead. It is ignored without `username`.
 
 ## `[vclient]`
 
 | Key | Default | |
 |---|---|---|
-| `executable` | **required** | path or name of `vclient` |
+| `executable` | **required** | path or name of `vclient`. If it is a script around it, end the script with `exec vclient "$@"`: otherwise a call that timed out may go on |
 | `host` | none | `vcontrold` host, if remote |
 | `port` | none | `vcontrold` port, if not the default of `vclient` |
 | `read_timeout_s` | `5.0` | time allowed for one read, in seconds |
