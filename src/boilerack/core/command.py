@@ -118,7 +118,15 @@ def _require_numeric_value(raw: object) -> int | float:
     # Finiteness is a separate step from type (see the validation order).
     # `NaN`/`Inf` are numbers (the type is correct) but not usable values: hence
     # their own reason, `invalid_value_non_finite`, rather than `invalid_type`.
-    if not math.isfinite(raw):
+    # An integer too large for a float (a few hundred digits) is refused for the same
+    # reason as `1e999`, which JSON decoding turns into an infinity.
+    try:
+        finite = math.isfinite(raw)
+    except OverflowError:
+        raise CommandFormError(
+            Reason.INVALID_VALUE_NON_FINITE, "value is too large to be represented."
+        )
+    if not finite:
         raise CommandFormError(
             Reason.INVALID_VALUE_NON_FINITE, f"value must be finite: {raw!r}"
         )
@@ -152,7 +160,11 @@ def decode_payload(payload: bytes) -> dict[str, Any]:
         raise CommandFormError(Reason.INVALID_PAYLOAD, "payload is not UTF-8.")
     try:
         obj = json.loads(text)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
+        # Not only `JSONDecodeError`: CPython refuses to convert an integer of more
+        # than 4300 digits (`ValueError`) and gives up on a deeply nested document
+        # (`RecursionError`). None of them may escape: an exception here would stop
+        # the bridge, and a retained message would stop it again at every start.
         raise CommandFormError(Reason.INVALID_PAYLOAD, "payload is not valid JSON.")
     if not isinstance(obj, dict):
         raise CommandFormError(
