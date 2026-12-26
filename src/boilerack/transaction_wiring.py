@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 from typing import Final
 
+from boilerack._deprecation import warn_renamed
 from boilerack.adapters.config import MqttConfig
 from boilerack.clock import Clock
 from boilerack.command_intake import CommandIntake
@@ -142,6 +143,16 @@ class TransactionSurface:
         established by C12 §10.
         """
         self._core.process_next()
+
+    def admettre_un(self) -> bool:
+        """Former name of `admit_one`."""
+        warn_renamed("TransactionSurface.admettre_un()", "admit_one()")
+        return self.admit_one()
+
+    def executer_un(self) -> None:
+        """Former name of `execute_one`."""
+        warn_renamed("TransactionSurface.executer_un()", "execute_one()")
+        self.execute_one()
 
     # -- inspection ----------------------------------------------------------
 

@@ -42,6 +42,7 @@ from datetime import datetime
 from types import TracebackType
 from typing import Any, Callable, Final, Iterable, Literal, Sequence
 
+from boilerack._deprecation import renamed_parameter, resolve_renamed, warn_renamed
 from boilerack.adapters.config import MqttConfig
 from boilerack.clock import Clock, SystemClock, check_duration
 from boilerack.read_surface.topics import build_topic
@@ -71,11 +72,23 @@ CODE_INTERRUPTED: Final = 130
 #: Read size when draining. Functionally irrelevant: draining loops until exhaustion.
 _READ_SIZE: Final = 4096
 
+#: Former French names, still resolved with a `DeprecationWarning`: (old, current).
+_RENAMED: Final = (
+    ("SIGNALS_SURVEILLES", "WATCHED_SIGNALS"),
+    ("CODE_ARRET_NORMAL", "CODE_NORMAL_STOP"),
+    ("CODE_INTERRUPTION", "CODE_INTERRUPTED"),
+    ("resultat_logique", "logical_result"),
+)
+
 #: Exception group messages. Not contractual: only the preservation of the original
 #: exceptions matters.
 _ENTRY_AND_CLEANUP_FAILED: Final = "entry failed, then cleanup failed"
 _BODY_AND_RESTORE_FAILED: Final = "body failed, then restoration failed"
 _RESTORE_FAILED: Final = "signal scope restoration failed"
+
+
+def __getattr__(name: str) -> Any:
+    return resolve_renamed(__name__, globals(), _RENAMED, name)
 
 
 def _noop_handler(signum: int, frame: object) -> None:
@@ -106,6 +119,7 @@ class SignalStop:
     draining, on the calling thread. No lock is therefore needed, and none is taken.
     """
 
+    @renamed_parameter("surveilles", "watched")
     def __init__(
         self,
         receiver: socket.socket,
@@ -177,6 +191,12 @@ class SignalStop:
         Exposed for observability and tests; no effect on the stop.
         """
         return tuple(self._ignored)
+
+    @property
+    def signaux_ignores(self) -> tuple[int, ...]:
+        """Former name of `ignored_signals`."""
+        warn_renamed("SignalStop.signaux_ignores", "SignalStop.ignored_signals")
+        return self.ignored_signals
 
 
 class WakeupClock:
@@ -267,6 +287,7 @@ class SignalScope:
     never reachable from outside. It is an internal pipe, not an open port.
     """
 
+    @renamed_parameter("surveilles", "watched")
     def __init__(self, watched: Sequence[int] = WATCHED_SIGNALS) -> None:
         self._watched = tuple(int(n) for n in watched)
         self._sender: socket.socket | None = None
@@ -517,6 +538,7 @@ def _transactional_mqtt_config(config: RuntimeConfig) -> MqttConfig:
     )
 
 
+@renamed_parameter("surveilles", "watched")
 def run_lifecycle(
     config: RuntimeConfig,
     *,

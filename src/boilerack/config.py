@@ -52,6 +52,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Callable, Final, Mapping, TypeVar
 
+from boilerack._deprecation import renamed_parameter
 from boilerack.adapters.config import MqttConfig, VclientConfig
 from boilerack.read_surface.config import ReadSurfaceConfig
 from boilerack.read_surface.measurements import check_snapshot_period
@@ -361,6 +362,7 @@ def _transaction_surface(content: Mapping[str, Any]) -> TransactionSurfaceConfig
     return _build("transaction_surface", TransactionSurfaceConfig, arguments)
 
 
+@renamed_parameter("chemin", "path")
 def load_config(path: str | os.PathLike[str]) -> RuntimeConfig:
     """Read, validate and assemble the configuration. Never starts the runtime.
 

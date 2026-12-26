@@ -42,6 +42,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from boilerack._deprecation import renamed_parameter
 from boilerack.clock import Clock
 from boilerack.transport.vclient import WriteObservation
 
@@ -60,6 +61,7 @@ class FileEvidenceSink:
     plays no part in any file name.
     """
 
+    @renamed_parameter("repertoire", "directory")
     def __init__(self, directory: str | Path, *, clock: Clock) -> None:
         self._directory = Path(directory)
         self._clock = clock
