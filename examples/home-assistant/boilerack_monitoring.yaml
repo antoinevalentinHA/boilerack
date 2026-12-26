@@ -1,15 +1,16 @@
 # Boilerack: supervision package for Home Assistant. Read-only.
 #
+# Home Assistant 2025.4 or later, with the MQTT integration. Works with or without
+# Discovery.
 # Install: copy to <config>/packages/ and enable packages in configuration.yaml:
 #     homeassistant:
 #       packages: !include_dir_named packages
-#
 # Adapt: replace the topic prefix `boiler` if you changed `[read_surface] prefix`.
-# Works with or without MQTT Discovery. Requires the MQTT integration.
 
 mqtt:
   sensor:
-    # State: ok / degraded / unavailable. Attributes: ts, chain, measurements.
+    # State: ok / degraded / unavailable, for the readings of the LAST cycle only: it may
+    # change every few seconds. Attributes: ts, chain, measurements.
     - name: "Boilerack status"
       unique_id: boilerack_pkg_status
       state_topic: "boiler/bridge/telemetry_status"
@@ -26,70 +27,79 @@ mqtt:
       payload_off: "offline"
       device_class: connectivity
 
-    # Heartbeats are not retained: this one proves that the main loop is running now.
-    # `off_delay` is three times the default heartbeat period (30 s).
-    - name: "Boilerack alive"
-      unique_id: boilerack_pkg_alive
-      state_topic: "boiler/bridge/heartbeat"
-      value_template: "ON"
-      off_delay: 90
-      device_class: running
-
 template:
   - sensor:
-      # Why the read chain is not ok, or `none`.
-      - name: "Boilerack chain cause"
-        unique_id: boilerack_pkg_chain_cause
+      # Which readings are missing or out of date. Empty when all is well.
+      - name: "Boilerack stale readings"
+        unique_id: boilerack_pkg_stale_readings
+        icon: mdi:clock-alert-outline
         state: >-
-          {% set chain = state_attr('sensor.boilerack_status', 'chain') %}
-          {{ (chain.cause or 'none') if chain is mapping else 'unknown' }}
+          {% set all = state_attr('sensor.boilerack_status', 'measurements') or {} %}
+          {{ all.values() | rejectattr('fresh') | list | count }}
+        attributes:
+          details: >-
+            {% set ns = namespace(found={}) %}
+            {% for role, m in (state_attr('sensor.boilerack_status', 'measurements') or {}).items()
+               if not m.fresh %}
+              {% set ns.found = dict(ns.found, **{role: m.last_result}) %}
+            {% endfor %}
+            {{ ns.found }}
 
   - binary_sensor:
-      # Everything that must be true before sending any command. The freshness of the
-      # role itself is checked by the command script.
+      # Everything that must be true before sending any command:
+      #   - the bridge is online;
+      #   - its status arrived less than 90 s ago (it is sent at least every 30 s);
+      #   - both clocks agree within 10 s, since a command carries an expiry date;
+      #   - more than half of the last readings succeeded. One command missing from your
+      #     vito.xml does not block the others; losing vcontrold blocks everything.
+      # The command script also checks the role itself.
       - name: "Boilerack ready"
         unique_id: boilerack_pkg_ready
         state: >-
+          {% set status = states.sensor.boilerack_status %}
           {% set ts = state_attr('sensor.boilerack_status', 'ts') | as_datetime(none) %}
+          {% set all = (state_attr('sensor.boilerack_status', 'measurements') or {}).values() | list %}
           {{ is_state('binary_sensor.boilerack_online', 'on')
-             and is_state('sensor.boilerack_status', 'ok')
              and ts is not none
-             and (now() - ts).total_seconds() | abs <= 90 }}
+             and (now() - status.last_updated).total_seconds() <= 90
+             and (status.last_updated - ts).total_seconds() | abs <= 10
+             and all | selectattr('last_result', 'eq', 'ok') | list | count > all | count / 2 }}
+
+      # On when something has been wrong for five minutes, including when Boilerack was
+      # never seen (wrong prefix, not started).
+      - name: "Boilerack fault"
+        unique_id: boilerack_pkg_fault
+        device_class: problem
+        delay_on: "00:05:00"
+        delay_off: "00:01:00"
+        state: >-
+          {{ not is_state('binary_sensor.boilerack_ready', 'on')
+             or states('sensor.boilerack_stale_readings') | int(0) > 0 }}
 
 automation:
   - id: boilerack_pkg_alert
     alias: "Boilerack: report a lasting fault"
-    mode: queued
     triggers:
       - trigger: state
-        entity_id: binary_sensor.boilerack_online
-        to: "off"
-        for: "00:02:00"
-      - trigger: state
-        entity_id: binary_sensor.boilerack_alive
-        to: "off"
-        for: "00:02:00"
-      - trigger: state
-        entity_id: sensor.boilerack_status
-        to: ["degraded", "unavailable"]
-        for: "00:05:00"
+        entity_id: binary_sensor.boilerack_fault
+        to: "on"
     actions:
       - action: persistent_notification.create
         data:
           notification_id: boilerack_fault
           title: "Boiler link fault"
           message: >-
-            {{ trigger.to_state.name }}: {{ trigger.to_state.state }}
-            (cause: {{ states('sensor.boilerack_chain_cause') }}).
+            Bridge online: {{ states('binary_sensor.boilerack_online') }}.
+            Ready: {{ states('binary_sensor.boilerack_ready') }}.
+            Stale readings: {{ state_attr('sensor.boilerack_stale_readings', 'details') or 'none' }}.
             The boiler keeps running on its own controller.
 
   - id: boilerack_pkg_alert_clear
     alias: "Boilerack: clear the fault notification"
     triggers:
       - trigger: state
-        entity_id: binary_sensor.boilerack_ready
-        to: "on"
-        for: "00:01:00"
+        entity_id: binary_sensor.boilerack_fault
+        to: "off"
     actions:
       - action: persistent_notification.dismiss
         data:

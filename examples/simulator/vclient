@@ -6,6 +6,7 @@ use: `vclient-state.json` next to this script, or $BOILERACK_SIM_STATE. Edit it 
 simulate a fault:
 
     "down": true     every call fails, as when vcontrold is unreachable
+    remove a value   that command becomes unknown, as when vito.xml lacks it
     "ignore": true   writes are acknowledged but have no effect (Boilerack: `timeout`)
 
 It reproduces the JSON envelope of `vclient -J` observed on one installation. It says
@@ -37,6 +38,12 @@ INITIAL = {
 }
 
 
+def reply_unknown(command: str) -> int:
+    error = "ERR: command unknown"
+    print(json.dumps([{"command": command, "value": 0.0, "raw": "", "error": error}]))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     command, *argument = argv[argv.index("-c") + 1].split()
     if not STATE.exists():
@@ -44,14 +51,12 @@ def main(argv: list[str]) -> int:
     state = json.loads(STATE.read_text(encoding="utf-8"))
     values = state["values"]
     if state["down"]:
-        print("simulated: vcontrold unreachable", file=sys.stderr)
-        return 1
+        return 1  # and nothing on either stream: that is what the real one does
 
     if argument:
         target = "get" + command.removeprefix("set")
         if not command.startswith("set") or target not in values:
-            print(f"simulated: unknown command {command}", file=sys.stderr)
-            return 1
+            return reply_unknown(command)
         if not state["ignore"]:
             values[target] = float(argument[0])
             temporary = STATE.with_suffix(".tmp")
@@ -61,8 +66,7 @@ def main(argv: list[str]) -> int:
     elif command in values:
         reply = {"command": command, "value": float(values[command]), "raw": "", "error": ""}
     else:
-        print(f"simulated: unknown command {command}", file=sys.stderr)
-        return 1
+        return reply_unknown(command)
     print(json.dumps([reply]))
     return 0
 

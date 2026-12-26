@@ -1,72 +1,138 @@
 # Boilerack: command package for Home Assistant. THIS WRITES TO YOUR BOILER.
 #
+# Home Assistant 2025.4 or later: earlier versions lose the answer of the script.
 # Requires boilerack_monitoring.yaml, and `[transaction_surface] enabled = true` in
 # boilerack.toml. Read docs/home-assistant.md first. In short:
-#   - the clocks of Home Assistant and of the Boilerack host must be synchronised (NTP):
-#     every command carries an expiry date;
+#   - synchronise the clocks (NTP) of Home Assistant and of the Boilerack host;
 #   - keep a single writer. Nothing arbitrates between two automations, or with ViCare;
 #   - replace the topic prefix `boiler` if you changed `[read_surface] prefix`;
-#   - delete the roles you do not intend to write.
+#   - delete the roles you do not intend to write, and NARROW `min` and `max` of the
+#     sliders to what suits your installation: they are Boilerack's limits, not yours.
 #
 # One script does all the writing: `script.boilerack_set`. It sends one command, waits for
 # the verdict carrying ITS request id, and returns {status, reason, request_id}:
 #
-#   applied      the value was read back from the boiler controller
-#   rejected     Boilerack refused; `reason` says why. The same command will fail again
-#   timeout      written but not confirmed: the boiler may or may not have the value
-#   no_verdict   no answer from Boilerack at all
-#   not_sent     Boilerack or this role is not in a state to be commanded
+#   applied      the controller holds the requested value: it was read back
+#   rejected     refused, nothing written; `reason` says why
+#   timeout      not confirmed. The value may have been written, or may still be
+#   no_verdict   no answer. Same uncertainty as `timeout`
+#   not_sent     nothing was sent: not_ready, unknown_role, invalid_value
 #
 # It never retries by itself.
 
 mqtt:
   sensor:
-    - name: "Boilerack ack dhw setpoint"
-      unique_id: boilerack_pkg_ack_dhw_setpoint
-      state_topic: "boiler/ack/dhw_setpoint"
-      value_template: "{{ value_json.status }}"
-      json_attributes_topic: "boiler/ack/dhw_setpoint"
-      qos: 1
     - name: "Boilerack value dhw setpoint"
       unique_id: boilerack_pkg_value_dhw_setpoint
       state_topic: "boiler/telemetry/dhw/setpoint"
       unit_of_measurement: "°C"
       device_class: temperature
-
-    - name: "Boilerack ack heating setpoint"
-      unique_id: boilerack_pkg_ack_heating_setpoint
-      state_topic: "boiler/ack/heating_setpoint"
-      value_template: "{{ value_json.status }}"
-      json_attributes_topic: "boiler/ack/heating_setpoint"
-      qos: 1
     - name: "Boilerack value heating setpoint"
       unique_id: boilerack_pkg_value_heating_setpoint
       state_topic: "boiler/telemetry/heating/setpoint"
       unit_of_measurement: "°C"
       device_class: temperature
-
-    - name: "Boilerack ack heating curve shift"
-      unique_id: boilerack_pkg_ack_heating_curve_shift
-      state_topic: "boiler/ack/heating_curve_shift"
-      value_template: "{{ value_json.status }}"
-      json_attributes_topic: "boiler/ack/heating_curve_shift"
-      qos: 1
     - name: "Boilerack value heating curve shift"
       unique_id: boilerack_pkg_value_heating_curve_shift
       state_topic: "boiler/telemetry/heating/curve/shift"
-
-    - name: "Boilerack ack heating curve slope"
-      unique_id: boilerack_pkg_ack_heating_curve_slope
-      state_topic: "boiler/ack/heating_curve_slope"
-      value_template: "{{ value_json.status }}"
-      json_attributes_topic: "boiler/ack/heating_curve_slope"
-      qos: 1
     - name: "Boilerack value heating curve slope"
       unique_id: boilerack_pkg_value_heating_curve_slope
       state_topic: "boiler/telemetry/heating/curve/slope"
+
+template:
+  # The last final verdicts, whoever sent the command. The script looks its own up by
+  # request id: a verdict meant for another client can neither be mistaken for it, nor
+  # hide it.
+  - triggers:
+      - trigger: mqtt
+        topic: "boiler/ack/+"
+        qos: 1
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.payload_json is defined
+             and trigger.payload_json.status in ['applied', 'rejected', 'timeout'] }}
+    sensor:
+      - name: "Boilerack last verdict"
+        unique_id: boilerack_pkg_last_verdict
+        icon: mdi:check-decagram-outline
+        state: "{{ trigger.payload_json.status }}"
+        attributes:
+          recent: >-
+            {{ ((this.attributes.recent | default([]))
+                + [{'request_id': trigger.payload_json.request_id,
+                    'role': trigger.topic.split('/') | last,
+                    'status': trigger.payload_json.status,
+                    'reason': trigger.payload_json.reason | default('', true)}])[-20:] }}
+
+  # Sliders. They show the value READ from the boiler, not the requested one: after a
+  # success, the new value appears at the next reading, up to a minute later. After a
+  # failure they keep the old value, and a notification gives the reason.
+  - number:
+      - name: "Boiler hot water setpoint"
+        unique_id: boilerack_pkg_set_dhw_setpoint
+        min: 10
+        max: 60
+        step: 1
+        unit_of_measurement: "°C"
+        state: "{{ states('sensor.boilerack_value_dhw_setpoint') | float }}"
+        availability: >-
+          {{ is_state('binary_sensor.boilerack_ready', 'on')
+             and has_value('sensor.boilerack_value_dhw_setpoint') }}
+        set_value:
+          - action: script.turn_on
+            target: {entity_id: script.boilerack_set_and_notify}
+            data:
+              variables: {role: dhw_setpoint, value: "{{ value }}"}
+      - name: "Boiler heating setpoint"
+        unique_id: boilerack_pkg_set_heating_setpoint
+        min: 5
+        max: 30
+        step: 1
+        unit_of_measurement: "°C"
+        state: "{{ states('sensor.boilerack_value_heating_setpoint') | float }}"
+        availability: >-
+          {{ is_state('binary_sensor.boilerack_ready', 'on')
+             and has_value('sensor.boilerack_value_heating_setpoint') }}
+        set_value:
+          - action: script.turn_on
+            target: {entity_id: script.boilerack_set_and_notify}
+            data:
+              variables: {role: heating_setpoint, value: "{{ value }}"}
+      - name: "Boiler heating curve shift"
+        unique_id: boilerack_pkg_set_heating_curve_shift
+        min: -13
+        max: 40
+        step: 1
+        state: "{{ states('sensor.boilerack_value_heating_curve_shift') | float }}"
+        availability: >-
+          {{ is_state('binary_sensor.boilerack_ready', 'on')
+             and has_value('sensor.boilerack_value_heating_curve_shift') }}
+        set_value:
+          - action: script.turn_on
+            target: {entity_id: script.boilerack_set_and_notify}
+            data:
+              variables: {role: heating_curve_shift, value: "{{ value }}"}
+      - name: "Boiler heating curve slope"
+        unique_id: boilerack_pkg_set_heating_curve_slope
+        min: 0.2
+        max: 3.5
+        step: 0.1
+        state: "{{ states('sensor.boilerack_value_heating_curve_slope') | float }}"
+        availability: >-
+          {{ is_state('binary_sensor.boilerack_ready', 'on')
+             and has_value('sensor.boilerack_value_heating_curve_slope') }}
+        set_value:
+          - action: script.turn_on
+            target: {entity_id: script.boilerack_set_and_notify}
+            data:
+              variables: {role: heating_curve_slope, value: "{{ value }}"}
+
 script:
   boilerack_set:
     alias: "Boilerack: set a value and wait for the verdict"
+    # One command at a time, all roles together: the link to the boiler is serial, and
+    # commands sent together expire while waiting for each other.
     mode: queued
     max: 10
     fields:
@@ -82,26 +148,29 @@ script:
         selector:
           number: {min: -13, max: 60, step: 0.1, mode: box}
     variables:
-      # Lifetime of the command. An expired command is refused, never written. It must
-      # exceed the time Boilerack takes to pick a command up: see docs/home-assistant.md.
+      # Lifetime of the command. Boilerack does not start writing after it.
       ttl_s: 60
-      # Longer than the lifetime plus one execution, so that after `no_verdict` the
-      # command can no longer be waiting to run.
+      # Longer than the lifetime plus one execution.
       wait_s: 90
-      ack: "sensor.boilerack_ack_{{ role }}"
     sequence:
       - variables:
-          measurements: "{{ state_attr('sensor.boilerack_status', 'measurements') or {} }}"
+          measurement: >-
+            {{ (state_attr('sensor.boilerack_status', 'measurements') or {}).get(role, {}) }}
+          refusal: >-
+            {% if not value | is_number %}invalid_value
+            {% elif role not in ['dhw_setpoint', 'heating_setpoint', 'heating_curve_shift',
+                                 'heating_curve_slope'] %}unknown_role
+            {% elif not (is_state('binary_sensor.boilerack_ready', 'on')
+                         and measurement.get('fresh', false)
+                         and measurement.get('last_result') == 'ok') %}not_ready
+            {% endif %}
       - if:
           - condition: template
-            value_template: >-
-              {{ not (is_state('binary_sensor.boilerack_ready', 'on')
-                      and measurements.get(role, {}).get('fresh', false)
-                      and value | is_number) }}
+            value_template: "{{ refusal != '' }}"
         then:
           - variables:
-              result: {status: not_sent, reason: not_ready, request_id: ""}
-          - stop: "Boilerack is not ready for this command"
+              result: {status: not_sent, reason: "{{ refusal }}", request_id: ""}
+          - stop: "Command not sent"
             response_variable: result
       - variables:
           request_id: >-
@@ -109,6 +178,9 @@ script:
             {% macro digits(n) %}{% for _ in range(n) %}{{ hex | random }}{% endfor %}{% endmacro %}
             {{ digits(8) }}-{{ digits(4) }}-4{{ digits(3) }}-{{ '89ab' | random }}{{ digits(3) }}-{{ digits(12) }}
       - action: mqtt.publish
+        # Home Assistant 2026.10 and later reserve this action to administrators. For
+        # anyone else nothing is sent, and the result is `no_verdict`.
+        continue_on_error: true
         data:
           topic: "boiler/command"
           qos: 1
@@ -122,14 +194,16 @@ script:
                 'role': role,
                 'value': value | float} | to_json }}
       - wait_template: >-
-          {{ state_attr(ack, 'request_id') == request_id
-             and states(ack) in ['applied', 'rejected', 'timeout'] }}
+          {{ (state_attr('sensor.boilerack_last_verdict', 'recent') or [])
+             | selectattr('request_id', 'eq', request_id) | list | count > 0 }}
         timeout: {seconds: "{{ wait_s }}"}
         continue_on_timeout: true
       - variables:
           result: >-
-            {{ {'status': states(ack) if wait.completed else 'no_verdict',
-                'reason': (state_attr(ack, 'reason') or '') if wait.completed else '',
+            {% set mine = (state_attr('sensor.boilerack_last_verdict', 'recent') or [])
+               | selectattr('request_id', 'eq', request_id) | list %}
+            {{ {'status': mine[0].status if mine else 'no_verdict',
+                'reason': mine[0].reason if mine else '',
                 'request_id': request_id} }}
       - if:
           - condition: template
@@ -145,89 +219,22 @@ script:
       - stop: "done"
         response_variable: result
 
-# Sliders. They display the value read from the boiler, not the requested one: after a
-# failure the slider goes back and a notification gives the reason.
-template:
-  - number:
-      - name: "Boiler hot water setpoint"
-        unique_id: boilerack_pkg_set_dhw_setpoint
-        min: 10
-        max: 60
-        step: 1
-        unit_of_measurement: "°C"
-        state: "{{ states('sensor.boilerack_value_dhw_setpoint') | float }}"
-        availability: >-
-          {{ is_state('binary_sensor.boilerack_ready', 'on') and has_value('sensor.boilerack_value_dhw_setpoint') }}
-        set_value:
-          - action: script.boilerack_set
+  # What the sliders call. Moves made while a command is pending are queued, not lost.
+  boilerack_set_and_notify:
+    alias: "Boilerack: set a value and report a failure"
+    mode: queued
+    max: 10
+    sequence:
+      - action: script.boilerack_set
+        data:
+          role: "{{ role }}"
+          value: "{{ value }}"
+        response_variable: result
+      - if: "{{ result.status | default('not_sent') != 'applied' }}"
+        then:
+          - action: persistent_notification.create
             data:
-              role: dhw_setpoint
-              value: "{{ value }}"
-            response_variable: result
-          - if: "{{ result.status != 'applied' }}"
-            then:
-              - action: persistent_notification.create
-                data:
-                  title: "Boiler command not applied"
-                  message: "{{ this.name }} = {{ value }}: {{ result.status }} {{ result.reason }}"
-      - name: "Boiler heating setpoint"
-        unique_id: boilerack_pkg_set_heating_setpoint
-        min: 5
-        max: 30
-        step: 1
-        unit_of_measurement: "°C"
-        state: "{{ states('sensor.boilerack_value_heating_setpoint') | float }}"
-        availability: >-
-          {{ is_state('binary_sensor.boilerack_ready', 'on') and has_value('sensor.boilerack_value_heating_setpoint') }}
-        set_value:
-          - action: script.boilerack_set
-            data:
-              role: heating_setpoint
-              value: "{{ value }}"
-            response_variable: result
-          - if: "{{ result.status != 'applied' }}"
-            then:
-              - action: persistent_notification.create
-                data:
-                  title: "Boiler command not applied"
-                  message: "{{ this.name }} = {{ value }}: {{ result.status }} {{ result.reason }}"
-      - name: "Boiler heating curve shift"
-        unique_id: boilerack_pkg_set_heating_curve_shift
-        min: -13
-        max: 40
-        step: 1
-        state: "{{ states('sensor.boilerack_value_heating_curve_shift') | float }}"
-        availability: >-
-          {{ is_state('binary_sensor.boilerack_ready', 'on') and has_value('sensor.boilerack_value_heating_curve_shift') }}
-        set_value:
-          - action: script.boilerack_set
-            data:
-              role: heating_curve_shift
-              value: "{{ value }}"
-            response_variable: result
-          - if: "{{ result.status != 'applied' }}"
-            then:
-              - action: persistent_notification.create
-                data:
-                  title: "Boiler command not applied"
-                  message: "{{ this.name }} = {{ value }}: {{ result.status }} {{ result.reason }}"
-      - name: "Boiler heating curve slope"
-        unique_id: boilerack_pkg_set_heating_curve_slope
-        min: 0.2
-        max: 3.5
-        step: 0.1
-        state: "{{ states('sensor.boilerack_value_heating_curve_slope') | float }}"
-        availability: >-
-          {{ is_state('binary_sensor.boilerack_ready', 'on') and has_value('sensor.boilerack_value_heating_curve_slope') }}
-        set_value:
-          - action: script.boilerack_set
-            data:
-              role: heating_curve_slope
-              value: "{{ value }}"
-            response_variable: result
-          - if: "{{ result.status != 'applied' }}"
-            then:
-              - action: persistent_notification.create
-                data:
-                  title: "Boiler command not applied"
-                  message: "{{ this.name }} = {{ value }}: {{ result.status }} {{ result.reason }}"
+              title: "Boiler command not applied"
+              message: >-
+                {{ role }} = {{ value }}: {{ result.status | default('not_sent') }}
+                {{ result.reason | default('queue_full') }}

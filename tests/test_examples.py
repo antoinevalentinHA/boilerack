@@ -30,7 +30,7 @@ WRITABLE = {role: spec for role, spec in _PROFILE.commands.items() if spec.writa
 def test_examples_only_use_topics_of_the_contract() -> None:
     known = {f"boiler/{spec.suffix}" for spec in V1_MEASUREMENTS}
     known |= {f"boiler/bridge/{s}" for s in ("online", "telemetry_status", "heartbeat")}
-    known |= {f"boiler/ack/{role}" for role in WRITABLE} | {"boiler/command"}
+    known |= {"boiler/ack/+", "boiler/command"}
     used = set(re.findall(r'topic: "([^"]+)"', COMMANDS + MONITORING))
     assert used and used <= known
 
@@ -77,4 +77,7 @@ def test_the_simulator_speaks_to_the_real_adapter(simulated: tuple[VClientCli, P
 
     document = json.loads(state.read_text(encoding="utf-8"))
     state.write_text(json.dumps({**document, "down": True}), encoding="utf-8")
-    assert client.read("getTempA").status is not TransportStatus.OK
+    assert client.read("getTempA").status is TransportStatus.DAEMON_UNREACHABLE
+    del document["values"]["getTempA"]
+    state.write_text(json.dumps(document), encoding="utf-8")
+    assert client.read("getTempA").status is TransportStatus.UNKNOWN_COMMAND
