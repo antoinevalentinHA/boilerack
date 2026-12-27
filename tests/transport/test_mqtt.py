@@ -152,11 +152,11 @@ def test_retain_non_booleen_refuse(retain: object) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("champ", ["topic", "payload", "qos", "retain"])
-def test_dataclass_gelee(champ: str) -> None:
+@pytest.mark.parametrize("field_label", ["topic", "payload", "qos", "retain"])
+def test_dataclass_gelee(field_label: str) -> None:
     will = _will()
     with pytest.raises(dataclasses.FrozenInstanceError):
-        setattr(will, champ, None)
+        setattr(will, field_label, None)
 
 
 def test_egalite_structurelle() -> None:

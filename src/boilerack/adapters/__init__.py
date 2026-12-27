@@ -1,22 +1,22 @@
-"""Adaptateurs techniques reels du bridge (lot C4).
+"""Concrete technical adapters of the bridge (lot C4).
 
-Ce paquet relie les frontieres abstraites de C2 (`MqttClient`, `VClient`) a des
-implementations reelles, sans jamais contacter la production :
+This package connects the abstract boundaries of C2 (`MqttClient`, `VClient`) to
+real implementations:
 
-- `MqttConfig` / `VclientConfig` : modeles de configuration immuables et valides ;
-- `PahoMqttClient` : adaptateur MQTT reel fonde sur Paho MQTT v2 ;
-- `ProcessRunner` / `SubprocessRunner` / `ProcessResult` : frontiere generique et
-  injectable autour d'un sous-processus borne, sans dialecte `vclient`.
+- `MqttConfig` / `VclientConfig`: immutable, validated configuration models;
+- `PahoMqttClient`: real MQTT adapter built on Paho MQTT v2;
+- `ProcessRunner` / `SubprocessRunner` / `ProcessResult`: generic, injectable
+  boundary around a bounded subprocess, with no `vclient` dialect;
+- `VClientCliReader` (C6): runs `vclient -J` and classifies the outcome using only
+  the signatures characterised in C5.
 
-Depuis C6, le volet LECTURE de l'adaptateur `vclient` est disponible :
+`VClientCliReader` is deliberately read-only: it exposes no `write` method, does not
+satisfy the full `VClient` protocol, and so cannot be plugged into the transactional
+engine. See docs/design/c6-vclient-read-adapter.md.
 
-- `VClientCliReader` : execute `vclient -J` et classe l'issue selon les seules
-  signatures caracterisees en C5.
-
-Le volet ECRITURE reste DELIBEREMENT absent : le contrat reel d'une commande
-`set…` n'est toujours pas caracterise. `VClientCliReader` n'expose donc aucune
-methode `write` et ne satisfait pas le protocole `VClient` complet — il ne peut
-pas etre branche au moteur transactionnel. Voir docs/design/c6-vclient-read-adapter.md.
+The write side was added by W4-B in `boilerack.adapters.vclient_write`. It is not
+re-exported here: `boilerack.lifecycle` imports it lazily, and only when the
+transactional surface is enabled.
 """
 
 from __future__ import annotations

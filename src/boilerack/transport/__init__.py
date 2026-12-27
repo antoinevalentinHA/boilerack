@@ -1,8 +1,8 @@
-"""Frontieres techniques du bridge : transport `vcontrold` et transport MQTT.
+"""Technical boundaries of the bridge: `vcontrold` transport and MQTT transport.
 
-Interfaces et types uniquement. Aucune implementation reelle (ni socket, ni
-Paho, ni sous-processus) n'est fournie a ce stade : les seuls objets concrets
-vivent dans `boilerack.testing`.
+Interfaces and types only: no concrete implementation (no socket, no Paho, no
+subprocess) is provided here. The real adapters live in `boilerack.adapters`,
+the test doubles in `boilerack.testing`.
 """
 
 from __future__ import annotations

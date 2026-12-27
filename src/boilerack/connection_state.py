@@ -1,27 +1,26 @@
-"""Etat de connexion MQTT partage entre le fil de rappel et le fil metier (lot C11).
+"""MQTT connection state shared by the callback and business threads (lot C11).
 
-Pendant exact de `SignalStop` en C9 : un objet dedie qui recoit des transitions
-depuis n'importe quel fil et qu'UN SEUL fil consomme. Sa responsabilite est
-entiere et unique — repondre a « une reprise de presence est-elle due
-maintenant ? ».
+Exact counterpart of `SignalStop` in C9: a dedicated object that receives
+transitions from any thread and that only one thread consumes. It has a single
+responsibility: answering "is a presence recovery due now?".
 
-POURQUOI UN MODULE A PART
-    Le publieur ne peut pas heberger cette primitive : un test verrouille qu'il
-    n'importe ni `threading` ni `asyncio`, et il ne detient aucun verrou. La
-    frontiere `boilerack.transport.mqtt` est une declaration pure — Protocols et
-    dataclasses — ou une classe concurrente n'a pas sa place. La racine de
-    composition, elle, assemble et ne porte pas de mecanique. Ce module feuille
-    reprend donc le placement de `clock.py` et `bounded_queue.py`.
+Why a separate module
+    The publisher cannot host this primitive: a test enforces that it imports
+    neither `threading` nor `asyncio`, and it holds no lock. The
+    `boilerack.transport.mqtt` boundary is a pure declaration (Protocols and
+    dataclasses) where a concurrent class does not belong. The composition root
+    assembles and carries no mechanics. This leaf module therefore follows the
+    placement of `clock.py` and `bounded_queue.py`.
 
-POURQUOI UN SEUL VERROU SUFFIT
-    Les quatre methodes publiques sont des sections critiques courtes : aucune
-    n'appelle une autre, aucune n'invoque de code fourni par l'appelant, aucune
-    ne fait d'entree-sortie. Ni imbrication, ni reentrance ne sont possibles.
+Why a single lock is enough
+    The public methods are short critical sections: none calls another, none
+    invokes caller-supplied code, none does I/O. Neither nesting nor reentrancy
+    is possible.
 
-CE QUE CETTE PRIMITIVE N'EST PAS
-    Ni une file — la seule information utile est « une reprise est-elle due »,
-    qui est idempotente et sans historique. Ni une horloge. Ni une machine
-    d'etat : deux booleens suffisent, et rien de plus n'est ajoute.
+What this primitive is not
+    Not a queue: the only useful information is "is a recovery due", which is
+    idempotent and has no history. Not a clock. Not a state machine: two booleans
+    are enough, and nothing more is added.
 """
 
 from __future__ import annotations
@@ -32,46 +31,45 @@ __all__ = ["ConnectionState"]
 
 
 class ConnectionState:
-    """Etat courant de la connexion, plus un marqueur de reprise annulable.
+    """Current connection state, plus a cancellable recovery marker.
 
-    Table de transitions (contrat C11 §8.2) :
+    Transition table (contract C11 §8.2):
 
-    | Evenement                          | Etat            | Marqueur   |
-    |------------------------------------|-----------------|------------|
-    | `notify(True)`, etat non connecte  | devient connecte| **arme**   |
-    | `notify(True)`, etat deja connecte | inchange        | inchange   |
-    | `notify(False)`                    | non connecte    | **desarme**|
-    | `mark_connected()`                 | connecte        | desarme    |
-    | `disarm()`                         | inchange        | desarme    |
+    | Event                                | State             | Marker       |
+    |--------------------------------------|-------------------|--------------|
+    | `notify(True)`, state not connected  | becomes connected | **armed**    |
+    | `notify(True)`, already connected    | unchanged         | unchanged    |
+    | `notify(False)`                      | not connected     | **disarmed** |
+    | `mark_connected()`                   | connected         | disarmed     |
+    | `disarm()`                           | unchanged         | disarmed     |
 
-    L'invariant normatif qui en decoule :
+    The resulting normative invariant:
 
-        Au moment ou le fil metier consomme une reprise, la derniere transition
-        observee doit ENCORE etre une connexion reussie. Toute deconnexion
-        posterieure a l'armement annule la reprise en attente.
+        When the business thread consumes a recovery, the last observed
+        transition must still be a successful connection. Any disconnection after
+        arming cancels the pending recovery.
 
-    C'est la raison pour laquelle un simple marqueur monotone est interdit : il
-    ferait annoncer `online` alors que le pont est deconnecte.
+    This is why a simple monotonic marker is forbidden: it would announce
+    `online` while the bridge is disconnected.
     """
 
     def __init__(self) -> None:
-        self._verrou = threading.Lock()
+        self._guard = threading.Lock()
         self._connected = False
         self._recovery_pending = False
 
-    # -- ecriture depuis n'importe quel fil ----------------------------------
+    # -- written from any thread ---------------------------------------------
 
     def notify(self, connected: bool) -> None:
-        """Enregistre une transition REELLEMENT observee.
+        """Record a transition that was actually observed.
 
-        Appele depuis le contexte de rappel du transport, donc potentiellement
-        depuis un autre fil que celui du runner. Ne bloque pas, ne leve pas.
+        Called from the transport's callback context, hence possibly from a thread
+        other than the runner's. Does not block, does not raise.
 
-        Un armement n'a lieu que sur une transition non connecte -> connecte :
-        deux notifications de connexion successives ne produisent donc qu'une
-        seule reprise.
+        Arming only happens on a not connected -> connected transition: two
+        successive connection notifications therefore yield a single recovery.
         """
-        with self._verrou:
+        with self._guard:
             if connected:
                 if not self._connected:
                     self._connected = True
@@ -80,45 +78,44 @@ class ConnectionState:
                 self._connected = False
                 self._recovery_pending = False
 
-    # -- ecriture depuis le fil metier ---------------------------------------
+    # -- written from the business thread ------------------------------------
 
     def mark_connected(self) -> None:
-        """Pose la base optimiste : connecte, sans reprise en attente.
+        """Set the optimistic baseline: connected, no pending recovery.
 
-        Appelee par `start()` **avant d'ouvrir la connexion**, donc avant tout
-        appel susceptible de rendre un rappel possible. Cette place est sure par
-        construction et non par chronometrie : aucune notification ne peut la
-        preceder.
+        Called by `start()` **before opening the connection**, hence before any
+        call that could make a callback possible. This placement is safe by
+        construction, not by timing: no notification can precede it.
 
-        La base est optimiste — aucune confirmation n'a encore ete recue — mais
-        toute notification reelle a ensuite AUTORITE sur elle, quel que soit
-        l'instant ou elle survient. Un echec d'etablissement fait donc retomber
-        l'etat, et une reussite ulterieure constitue bien une transition.
+        The baseline is optimistic (no confirmation has been received yet), but
+        any real notification then takes precedence over it, whenever it occurs.
+        A failure to connect therefore resets the state, and a later success does
+        count as a transition.
         """
-        with self._verrou:
+        with self._guard:
             self._connected = True
             self._recovery_pending = False
 
     def disarm(self) -> None:
-        """Annule toute reprise en attente, sans toucher a l'etat de connexion.
+        """Cancel any pending recovery, leaving the connection state untouched.
 
-        Appelee par `stop()`. Volontairement independante de toute notification
-        de deconnexion : la surete de l'arret ne doit dependre d'aucun rappel
-        que le transport n'est pas tenu d'emettre.
+        Called by `stop()`. Deliberately independent of any disconnection
+        notification: the safety of the shutdown must not depend on a callback
+        that the transport is not required to emit.
         """
-        with self._verrou:
+        with self._guard:
             self._recovery_pending = False
 
-    # -- consommation, fil metier uniquement ---------------------------------
+    # -- consumption, business thread only -----------------------------------
 
     def consume_recovery(self) -> bool:
-        """Rend `True` AU PLUS UNE FOIS par transition, et desarme.
+        """Return `True` at most once per transition, and disarm.
 
-        Rend `True` si et seulement si une reprise est armee **et** que l'etat
-        courant est toujours connecte. Dans tout autre cas, rend `False` sans
-        rien modifier.
+        Returns `True` if and only if a recovery is armed **and** the current
+        state is still connected. In any other case, returns `False` without
+        changing anything.
         """
-        with self._verrou:
+        with self._guard:
             if self._recovery_pending and self._connected:
                 self._recovery_pending = False
                 return True
@@ -128,10 +125,10 @@ class ConnectionState:
 
     @property
     def connected(self) -> bool:
-        """Dernier etat observe. Pour l'observabilite et les tests UNIQUEMENT.
+        """Last observed state. For observability and tests only.
 
-        Aucun code de production ne lit cette propriete : la reprise se decide
-        par `consume_recovery()`, jamais par interrogation repetee d'un etat.
+        No production code reads this property: recovery is decided by
+        `consume_recovery()`, never by repeatedly polling a state.
         """
-        with self._verrou:
+        with self._guard:
             return self._connected

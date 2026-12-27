@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/antoinevalentinHA/boilerack/security/advisories/new
+    about: Please report it privately.
+  - name: Question about vcontrold, Optolink or vito.xml
+    url: https://github.com/openv/openv/wiki
+    about: The openv project documents the layer below Boilerack.

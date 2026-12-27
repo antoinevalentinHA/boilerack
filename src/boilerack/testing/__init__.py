@@ -1,11 +1,11 @@
-"""Doubles de test deterministes du projet.
+"""Deterministic test doubles of the project.
 
-Infrastructure INTERNE : ces doubles simulent les frontieres techniques (horloge,
-transport `vcontrold`, transport MQTT) pour permettre de tester le futur coeur
-sans chaudiere, sans reseau, sans broker et sans attente reelle.
+Internal infrastructure: these doubles simulate the technical boundaries (clock,
+`vcontrold` transport, MQTT transport) so that the core can be tested without a
+boiler, network, broker or real waiting.
 
-Ce n'est PAS une API publique garantie. Le contenu peut evoluer avec les besoins
-des tests, sans preavis de compatibilite.
+This is not a guaranteed public API. Its content may change with the needs of
+the tests, without compatibility notice.
 """
 
 from __future__ import annotations

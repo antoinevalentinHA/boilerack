@@ -1,25 +1,24 @@
-"""Frontiere ETROITE autour d'un sous-processus, generique et injectable.
+"""Narrow, generic and injectable boundary around a subprocess.
 
-Ce module ne connait NI `vclient`, NI `vcontrold`, NI aucun dialecte de
-commande : il execute une liste d'arguments deja construite et rend compte de
-l'issue de facon typee. La construction des arguments et la traduction de la
-sortie en statut de transport appartiennent a un futur adaptateur `vclient`,
-bloque tant que son contrat reel n'est pas caracterise.
+This module knows nothing of `vclient`, `vcontrold` or any command dialect: it runs
+an already built argument list and reports the outcome in typed form. Building the
+arguments and translating the output into a transport status belong to the `vclient`
+adapters.
 
-Garanties de securite de lancement :
+Launch safety guarantees:
 
-- liste d'arguments uniquement, jamais `shell=True`, aucun assemblage shell ;
-- timeout obligatoire, fini et strictement positif ;
-- capture bornee de stdout/stderr en OCTETS bruts (aucun decodage ici :
-  l'encodage explicite releve de l'adaptateur qui interprete la sortie) ;
-- aucune dependance au repertoire courant : l'appelant fournit un chemin
-  d'executable, ce module ne fixe pas de `cwd` implicite ;
-- l'echec de LANCEMENT (executable absent, non executable, permission refusee)
-  et le TIMEOUT sont distingues explicitement du deroulement normal.
+- argument list only, never `shell=True`, no shell assembly;
+- mandatory timeout, finite and strictly positive;
+- stdout/stderr captured as raw bytes (no decoding here: explicit encoding is the
+  concern of the adapter that interprets the output);
+- no dependency on the current directory: the caller provides an executable path,
+  and this module sets no implicit `cwd`;
+- a launch failure (executable missing, not executable, permission denied) and a
+  timeout are explicitly distinguished from normal completion.
 
-L'implementation reelle `SubprocessRunner` accepte un `runner` injectable
-(par defaut `subprocess.run`) : tous les tests injectent un faux runner et
-n'executent JAMAIS de processus reel.
+The real implementation, `SubprocessRunner`, accepts an injectable `runner`
+(`subprocess.run` by default): every test injects a fake runner and never executes a
+real process.
 """
 
 from __future__ import annotations
@@ -32,19 +31,18 @@ from typing import Callable, Mapping, Protocol, runtime_checkable
 
 @dataclass(frozen=True)
 class ProcessResult:
-    """Issue TYPEE d'une invocation de sous-processus.
+    """Typed outcome of a subprocess invocation.
 
-    - `returncode` : code retour du processus, ou `None` s'il n'a pas conclu
-      normalement (timeout, ou echec de lancement) ;
-    - `stdout` / `stderr` : sortie brute en octets (jamais decodee ici) ;
-    - `timed_out` : le processus a depasse le budget de temps ;
-    - `launch_failed` : le processus n'a pas pu etre lance (donc AUCUNE commande
-      n'a ete transmise) ;
-    - `launch_error` : nom de la classe d'exception de lancement, a titre de
-      diagnostic (jamais de message brut, pour ne divulguer ni chemin ni secret).
+    - `returncode`: return code of the process, or `None` if it did not complete
+      normally (timeout or launch failure);
+    - `stdout` / `stderr`: raw output bytes (never decoded here);
+    - `timed_out`: the process exceeded its time budget;
+    - `launch_failed`: the process could not be launched (so no command was sent);
+    - `launch_error`: class name of the launch exception, for diagnosis (never the raw
+      message, so that neither a path nor a secret is disclosed).
 
-    `timed_out` et `launch_failed` sont mutuellement exclusifs et impliquent
-    tous deux `returncode is None`.
+    `timed_out` and `launch_failed` are mutually exclusive, and both imply
+    `returncode is None`.
     """
 
     returncode: int | None
@@ -57,7 +55,7 @@ class ProcessResult:
 
 @runtime_checkable
 class ProcessRunner(Protocol):
-    """Frontiere minimale d'execution de sous-processus."""
+    """Minimal boundary for running a subprocess."""
 
     def run(
         self,
@@ -76,18 +74,17 @@ def _as_bytes(value: object) -> bytes:
     if isinstance(value, bytearray):
         return bytes(value)
     if isinstance(value, str):
-        # Defense : si un runner injecte renvoie du texte, on le fige en octets
-        # UTF-8 explicitement (le runner reel capture deja des octets).
+        # Defensive: if an injected runner returns text, freeze it explicitly into UTF-8
+        # bytes (the real runner already captures bytes).
         return value.encode("utf-8", "surrogatepass")
-    raise TypeError(f"sortie de processus inattendue : {type(value).__name__}")
+    raise TypeError(f"unexpected process output: {type(value).__name__}")
 
 
 class SubprocessRunner:
-    """`ProcessRunner` reel, fonde sur `subprocess.run`, sans shell.
+    """Real `ProcessRunner`, built on `subprocess.run`, without a shell.
 
-    Le callable sous-jacent est INJECTABLE (`runner`) pour permettre des tests
-    entierement hors ligne : par defaut `subprocess.run`, jamais appele dans la
-    suite de tests.
+    The underlying callable is injectable (`runner`) to allow fully offline tests: it
+    defaults to `subprocess.run`, which the test suite never calls.
     """
 
     def __init__(
@@ -104,28 +101,27 @@ class SubprocessRunner:
         env: Mapping[str, str] | None = None,
     ) -> ProcessResult:
         if not isinstance(args, (list, tuple)) or len(args) == 0:
-            raise ValueError("args doit etre une liste non vide d'arguments")
+            raise ValueError("args must be a non-empty list of arguments")
         arg_list = list(args)
         if not all(isinstance(a, str) for a in arg_list):
-            raise ValueError("tous les arguments doivent etre des chaines")
+            raise ValueError("all arguments must be strings")
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool):
-            raise ValueError(f"timeout doit etre numerique : {timeout!r}")
+            raise ValueError(f"timeout must be numeric: {timeout!r}")
         if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError(f"timeout doit etre fini et strictement positif : {timeout!r}")
+            raise ValueError(f"timeout must be finite and strictly positive: {timeout!r}")
 
         try:
             completed = self._runner(
                 arg_list,
                 capture_output=True,
                 timeout=timeout,
-                shell=False,  # explicite : jamais de shell, jamais d'assemblage shell
+                shell=False,  # explicit: never a shell, never shell assembly
                 env=env,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
-            # Le processus a ete lance mais n'a pas repondu dans le budget : issue
-            # AMBIGUE (une commande a pu etre transmise). Ce n'est pas un echec de
-            # lancement.
+            # The process was launched but did not respond within the budget: the outcome
+            # is ambiguous (a command may have been sent). This is not a launch failure.
             return ProcessResult(
                 returncode=None,
                 stdout=_as_bytes(exc.stdout),
@@ -133,10 +129,9 @@ class SubprocessRunner:
                 timed_out=True,
             )
         except OSError as exc:
-            # `FileNotFoundError`, `PermissionError` et autres `OSError` a la
-            # tentative de lancement : le processus N'A PAS demarre, donc aucune
-            # commande n'a ete transmise. On expose uniquement le NOM de la classe
-            # d'exception (aucun message, aucun chemin, aucun secret).
+            # `FileNotFoundError`, `PermissionError` and other `OSError`s on launch: the
+            # process did not start, so no command was sent. Only the exception class name
+            # is exposed (no message, no path, no secret).
             return ProcessResult(
                 returncode=None,
                 stdout=b"",

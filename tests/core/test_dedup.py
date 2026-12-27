@@ -130,5 +130,5 @@ def test_accepted_jamais_mis_en_cache() -> None:
 
     # Et le cache refuse explicitement un ACK non terminal.
     cache = TerminalCache(h.clock)
-    with pytest.raises(ValueError, match="non terminal"):
+    with pytest.raises(ValueError, match="non-terminal"):
         cache.put(rid(2), Ack.accepted(rid(2)))

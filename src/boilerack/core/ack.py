@@ -1,15 +1,15 @@
-"""Modele d'acquittement (ACK) et sa serialisation.
+"""Acknowledgement (ACK) model and its serialisation.
 
-Statuts FERMES et raisons FERMEES. Regles contractuelles :
+Statuses and reasons are closed sets. Contract rules:
 
-- `accepted` n'est PAS terminal ; `applied`, `rejected`, `timeout` le sont ;
-- `reason` et `reason_class` ne sont presents QUE pour `rejected` ;
-- aucun `applied` n'est jamais emis sans relecture conforme (garanti par le
-  moteur, pas par ce modele) ;
-- chaque raison a une classe FIXE (`permanent` / `temporal` / `transient`).
+- `accepted` is not terminal; `applied`, `rejected` and `timeout` are;
+- `reason` and `reason_class` are present only for `rejected`;
+- `applied` is never emitted without a matching read-back (guaranteed by the
+  engine, not by this model);
+- every reason has a fixed class (`permanent` / `temporal` / `transient`).
 
-La serialisation JSON est compacte, UTF-8, deterministe (clefs triees) et
-refuse `NaN` / `Infinity` (`allow_nan=False`).
+JSON serialisation is compact, UTF-8 and deterministic (sorted keys), and
+refuses `NaN` / `Infinity` (`allow_nan=False`).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from enum import Enum
 
 
 class AckStatus(str, Enum):
-    """Issue d'une transaction, telle que publiee au demandeur."""
+    """Outcome of a transaction, as published to the requester."""
 
     ACCEPTED = "accepted"
     APPLIED = "applied"
@@ -29,7 +29,7 @@ class AckStatus(str, Enum):
 
 
 class ReasonClass(str, Enum):
-    """Nature d'un rejet, pour guider une eventuelle reaction du demandeur."""
+    """Nature of a rejection, to guide the requester's reaction, if any."""
 
     PERMANENT = "permanent"
     TEMPORAL = "temporal"
@@ -37,35 +37,35 @@ class ReasonClass(str, Enum):
 
 
 class Reason(str, Enum):
-    """Raisons minimales et fermees d'un rejet."""
+    """Minimal, closed set of rejection reasons."""
 
     INVALID_PAYLOAD = "invalid_payload"
     INVALID_TYPE = "invalid_type"
-    # Valeur numeriquement typee mais NON FINIE (`NaN`, `+Inf`, `-Inf`). Le type
-    # Python est bien un nombre ; c'est la VALEUR qui n'est pas finie, d'ou une
-    # raison distincte de `invalid_type` (qui vise « pas un nombre du tout » :
-    # booleen, chaine, objet). Defaut PERMANENT.
+    # Numeric value that is not finite (`NaN`, `+Inf`, `-Inf`). The Python type is
+    # a number; it is the value that is not finite, hence a reason distinct from
+    # `invalid_type` (which means "not a number at all": boolean, string, object).
+    # Permanent fault.
     INVALID_VALUE_NON_FINITE = "invalid_value_non_finite"
     INVALID_VALUE_OUT_OF_RANGE = "invalid_value_out_of_range"
     INVALID_STEP = "invalid_step"
     EXPIRED = "expired"
     BRIDGE_UNAVAILABLE = "bridge_unavailable"
     QUEUE_FULL = "queue_full"
-    # Ajoutee en C3 (arbitrage 1.b) : la commande d'ecriture declaree par le
-    # profil n'est pas reconnue par le transport `vcontrold` reellement
-    # installe. Defaut PERMANENT de profil / configuration / compatibilite.
-    # A NE PAS confondre avec `invalid_payload` (charge utile mal formee).
+    # Added in C3 (decision 1.b): the write command declared by the profile is not
+    # recognised by the `vcontrold` transport actually installed. Permanent fault
+    # of profile / configuration / compatibility. Not to be confused with
+    # `invalid_payload` (malformed payload).
     UNSUPPORTED_COMMAND = "unsupported_command"
-    # Le role vise par la commande n'offre pas de surface d'ecriture : soit il
-    # est absent du profil, soit il y figure en LECTURE SEULE. La charge utile
-    # est pourtant bien formee ; ce n'est donc PAS `invalid_payload`. Defaut
-    # PERMANENT (profil / configuration). Le `detail` textuel precise le cas
-    # exact (role inconnu vs role non inscriptible).
+    # The role targeted by the command offers no write surface: either it is
+    # absent from the profile, or it is declared read-only. The payload itself is
+    # well formed, so this is not `invalid_payload`. Permanent fault (profile /
+    # configuration). The textual `detail` tells the two cases apart (unknown role
+    # vs non-writable role).
     UNSUPPORTED_ROLE = "unsupported_role"
 
 
-# Classe FIXE de chaque raison. Une raison n'a qu'une seule classe possible :
-# on ne laisse jamais l'appelant en choisir une contradictoire.
+# Fixed class of each reason. A reason has exactly one possible class: the
+# caller is never allowed to pick a contradictory one.
 REASON_CLASS: dict[Reason, ReasonClass] = {
     Reason.INVALID_PAYLOAD: ReasonClass.PERMANENT,
     Reason.INVALID_TYPE: ReasonClass.PERMANENT,
@@ -86,11 +86,10 @@ _TERMINAL_STATUSES = frozenset(
 
 @dataclass(frozen=True)
 class Ack:
-    """Acquittement immuable d'une transaction.
+    """Immutable acknowledgement of a transaction.
 
-    Construire de preference via les fabriques `accepted`, `applied`, `timeout`,
-    `rejected`, qui garantissent les invariants. Le constructeur les revalide de
-    toute facon.
+    Prefer the `accepted`, `applied`, `timeout` and `rejected` factories, which
+    guarantee the invariants. The constructor re-checks them in any case.
     """
 
     request_id: str
@@ -101,27 +100,27 @@ class Ack:
     def __post_init__(self) -> None:
         if self.status is AckStatus.REJECTED:
             if self.reason is None:
-                raise ValueError("un ACK rejected exige une reason.")
+                raise ValueError("a rejected ACK requires a reason.")
             expected = REASON_CLASS[self.reason]
             if self.reason_class is None:
-                # Deduit la classe si elle n'a pas ete fournie.
+                # Derive the class when it was not supplied.
                 object.__setattr__(self, "reason_class", expected)
             elif self.reason_class is not expected:
                 raise ValueError(
-                    f"reason {self.reason.value} impose reason_class "
-                    f"{expected.value}, recu {self.reason_class.value}."
+                    f"reason {self.reason.value} requires reason_class "
+                    f"{expected.value}, got {self.reason_class.value}."
                 )
         else:
             if self.reason is not None or self.reason_class is not None:
                 raise ValueError(
-                    f"un ACK {self.status.value} ne porte ni reason ni reason_class."
+                    f"a {self.status.value} ACK carries neither reason nor reason_class."
                 )
 
     @property
     def is_terminal(self) -> bool:
         return self.status in _TERMINAL_STATUSES
 
-    # -- fabriques -----------------------------------------------------------
+    # -- factories -----------------------------------------------------------
 
     @classmethod
     def accepted(cls, request_id: str) -> "Ack":
@@ -146,9 +145,9 @@ class Ack:
 
 
 def ack_to_dict(ack: Ack) -> dict[str, str]:
-    """Projection minimale d'un ACK vers un dictionnaire serialisable.
+    """Minimal projection of an ACK to a serialisable dictionary.
 
-    `reason` / `reason_class` n'apparaissent QUE pour un rejet.
+    `reason` / `reason_class` appear only for a rejection.
     """
     data: dict[str, str] = {
         "request_id": ack.request_id,
@@ -162,13 +161,13 @@ def ack_to_dict(ack: Ack) -> dict[str, str]:
 
 
 def ack_to_json(ack: Ack) -> bytes:
-    """Serialise un ACK en JSON compact, UTF-8, deterministe.
+    """Serialise an ACK to compact, UTF-8, deterministic JSON.
 
-    - compact : aucun espace superflu (`separators=(",", ":")`) ;
-    - deterministe : clefs triees (`sort_keys=True`) ;
-    - strict : `allow_nan=False` refuse `NaN` / `Infinity` (defense en
-      profondeur ; un ACK ne porte de toute facon aucun flottant) ;
-    - UTF-8 : `ensure_ascii=False` puis encodage explicite.
+    - compact: no superfluous whitespace (`separators=(",", ":")`);
+    - deterministic: sorted keys (`sort_keys=True`);
+    - strict: `allow_nan=False` refuses `NaN` / `Infinity` (defence in depth; an
+      ACK carries no float anyway);
+    - UTF-8: `ensure_ascii=False`, then explicit encoding.
     """
     text = json.dumps(
         ack_to_dict(ack),

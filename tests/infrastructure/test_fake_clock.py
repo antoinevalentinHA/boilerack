@@ -86,9 +86,9 @@ def test_sequence_deterministe() -> None:
 
 
 def test_system_clock_now_est_aware_utc() -> None:
-    maintenant = SystemClock().now()
-    assert maintenant.tzinfo is not None
-    assert maintenant.utcoffset() == timedelta(0)
+    now_mono = SystemClock().now()
+    assert now_mono.tzinfo is not None
+    assert now_mono.utcoffset() == timedelta(0)
 
 
 def test_system_clock_monotonic_est_un_flottant() -> None:

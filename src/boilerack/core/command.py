@@ -1,13 +1,13 @@
-"""Modele immuable d'une commande admise par le coeur.
+"""Immutable model of a command admitted by the core.
 
-Le decodage du payload brut et la validation de forme sont STRICTEMENT separes
-de l'execution : le coeur ne recoit jamais un dictionnaire non valide dans sa
-partie d'execution. `parse_command` transforme des octets bruts en `Command`
-immuable ou leve `CommandFormError` portant une raison typee.
+Decoding the raw payload and validating its form are strictly separate from
+execution: the execution path never receives an unvalidated dictionary.
+`parse_command` turns raw bytes into an immutable `Command`, or raises
+`CommandFormError` carrying a typed reason.
 
-Ce module ne connait NI profil, NI bornes, NI pas : il ne verifie que la FORME
-(champs presents, types de base, UUID canonique, dates aware, valeur numerique
-finie non booleenne). Les regles metier (borne, pas, expiration) vivent dans
+This module knows nothing of profiles, bounds or steps: it checks form only
+(fields present, base types, canonical UUID, aware dates, finite non-boolean
+numeric value). Business rules (bounds, step, expiry) live in
 `boilerack.core.validation`.
 """
 
@@ -22,8 +22,8 @@ from typing import Any
 
 from boilerack.core.ack import Reason
 
-# Champs obligatoires, exacts : aucun champ supplementaire n'est interprete, et
-# tout champ inconnu fait echouer le decodage (invalid_payload).
+# Required fields, exactly these: no additional field is interpreted, and any
+# unknown field fails decoding (invalid_payload).
 REQUIRED_FIELDS: tuple[str, ...] = (
     "request_id",
     "ts",
@@ -35,12 +35,12 @@ REQUIRED_FIELDS: tuple[str, ...] = (
 
 
 class CommandFormError(Exception):
-    """Echec de decodage / validation de forme, porteur d'une raison typee.
+    """Decoding / form validation failure carrying a typed reason.
 
-    La `reason` est l'une des raisons permanentes de forme : `invalid_payload`
-    (structure ou champ non recevable), `invalid_type` (valeur non numerique :
-    booleen, chaine, objet) ou `invalid_value_non_finite` (nombre bien type mais
-    `NaN` / `+Inf` / `-Inf`).
+    `reason` is one of the permanent form reasons: `invalid_payload`
+    (unacceptable structure or field), `invalid_type` (non-numeric value:
+    boolean, string, object) or `invalid_value_non_finite` (correctly typed
+    number, but `NaN` / `+Inf` / `-Inf`).
     """
 
     def __init__(self, reason: Reason, detail: str) -> None:
@@ -51,14 +51,14 @@ class CommandFormError(Exception):
 
 @dataclass(frozen=True)
 class Command:
-    """Commande immuable, validee UNIQUEMENT en forme.
+    """Immutable command, validated in form only.
 
-    - `request_id` : UUID v4 canonique, minuscule ;
-    - `ts` / `expires_at` : `datetime` aware ;
-    - `source` / `role` : chaines non vides ;
-    - `value` : nombre fini (jamais booleen, jamais `NaN`/`Inf`). Conserve son
-      type d'origine (`int` ou `float`) ; la normalisation metier (p. ex.
-      `20.0` -> entier `20`) est faite plus tard, en fonction du profil.
+    - `request_id`: canonical lowercase UUID v4;
+    - `ts` / `expires_at`: aware `datetime`;
+    - `source` / `role`: non-empty strings;
+    - `value`: finite number (never a boolean, never `NaN`/`Inf`). Keeps its
+      original type (`int` or `float`); business normalisation (e.g. `20.0` ->
+      integer `20`) happens later, according to the profile.
     """
 
     request_id: str
@@ -70,10 +70,10 @@ class Command:
 
 
 def is_canonical_uuid4(text: object) -> bool:
-    """Vrai si `text` est un UUID v4 canonique en minuscules.
+    """Return true if `text` is a canonical lowercase UUID v4.
 
-    Rejette les formes majuscules, avec accolades, ou de version differente : la
-    representation doit etre exactement celle rendue par `str(uuid.UUID(...))`.
+    Rejects uppercase forms, braces and other versions: the representation must
+    be exactly the one returned by `str(uuid.UUID(...))`.
     """
     if not isinstance(text, str):
         return False
@@ -89,38 +89,46 @@ def is_canonical_uuid4(text: object) -> bool:
 def _require_aware_datetime(raw: object, field: str) -> datetime:
     if not isinstance(raw, str):
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, f"{field} doit etre une chaine ISO 8601."
+            Reason.INVALID_PAYLOAD, f"{field} must be an ISO 8601 string."
         )
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError:
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, f"{field} n'est pas une date ISO 8601 : {raw!r}"
+            Reason.INVALID_PAYLOAD, f"{field} is not an ISO 8601 date: {raw!r}"
         )
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, f"{field} doit etre timezone-aware : {raw!r}"
+            Reason.INVALID_PAYLOAD, f"{field} must be timezone-aware: {raw!r}"
         )
     return parsed
 
 
 def _require_numeric_value(raw: object) -> int | float:
-    # `bool` est une sous-classe de `int` : il faut le refuser AVANT le test
-    # numerique, sinon `True`/`False` passeraient pour `1`/`0`.
+    # `bool` is a subclass of `int`: refuse it before the numeric test, otherwise
+    # `True`/`False` would pass for `1`/`0`.
     if isinstance(raw, bool):
         raise CommandFormError(
-            Reason.INVALID_TYPE, "value ne peut pas etre un booleen."
+            Reason.INVALID_TYPE, "value must not be a boolean."
         )
     if not isinstance(raw, (int, float)):
         raise CommandFormError(
-            Reason.INVALID_TYPE, f"value doit etre numerique, recu {type(raw).__name__}."
+            Reason.INVALID_TYPE, f"value must be numeric, got {type(raw).__name__}."
         )
-    # Finitude : etape distincte du type (cf. ordre de validation). `NaN`/`Inf`
-    # sont des nombres (le TYPE est correct) mais pas des valeurs exploitables :
-    # d'ou une raison propre, `invalid_value_non_finite`, et non `invalid_type`.
-    if not math.isfinite(raw):
+    # Finiteness is a separate step from type (see the validation order).
+    # `NaN`/`Inf` are numbers (the type is correct) but not usable values: hence
+    # their own reason, `invalid_value_non_finite`, rather than `invalid_type`.
+    # An integer too large for a float (a few hundred digits) is refused for the same
+    # reason as `1e999`, which JSON decoding turns into an infinity.
+    try:
+        finite = math.isfinite(raw)
+    except OverflowError:
         raise CommandFormError(
-            Reason.INVALID_VALUE_NON_FINITE, f"value doit etre finie : {raw!r}"
+            Reason.INVALID_VALUE_NON_FINITE, "value is too large to be represented."
+        )
+    if not finite:
+        raise CommandFormError(
+            Reason.INVALID_VALUE_NON_FINITE, f"value must be finite: {raw!r}"
         )
     return raw
 
@@ -128,47 +136,50 @@ def _require_numeric_value(raw: object) -> int | float:
 def _require_non_empty_str(raw: object, field: str) -> str:
     if not isinstance(raw, str) or raw == "":
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, f"{field} doit etre une chaine non vide."
+            Reason.INVALID_PAYLOAD, f"{field} must be a non-empty string."
         )
     return raw
 
 
 def decode_payload(payload: bytes) -> dict[str, Any]:
-    """Decode des octets bruts en objet JSON.
+    """Decode raw bytes into a JSON object.
 
-    N'accepte QUE des octets UTF-8 representant un objet JSON. Les constantes
-    non standard (`NaN`, `Infinity`) laissees passer par la valeur seront
-    rejetees a l'etape de finitude, avec une raison `invalid_value_non_finite`
-    explicite, plutot qu'ici : cela conserve une frontiere nette entre « payload
-    illisible » et « valeur non finie ».
+    Accepts only UTF-8 bytes representing a JSON object. Non-standard constants
+    (`NaN`, `Infinity`) let through as the value are rejected at the finiteness
+    step, with an explicit `invalid_value_non_finite` reason, rather than here:
+    this keeps a clear boundary between "unreadable payload" and "non-finite
+    value".
     """
     if not isinstance(payload, (bytes, bytearray)):
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, "payload doit etre des octets."
+            Reason.INVALID_PAYLOAD, "payload must be bytes."
         )
     try:
         text = bytes(payload).decode("utf-8")
     except UnicodeDecodeError:
-        raise CommandFormError(Reason.INVALID_PAYLOAD, "payload n'est pas de l'UTF-8.")
+        raise CommandFormError(Reason.INVALID_PAYLOAD, "payload is not UTF-8.")
     try:
         obj = json.loads(text)
-    except json.JSONDecodeError:
-        raise CommandFormError(Reason.INVALID_PAYLOAD, "payload n'est pas du JSON valide.")
+    except (ValueError, RecursionError):
+        # Not only `JSONDecodeError`: CPython refuses to convert an integer of more
+        # than 4300 digits (`ValueError`) and gives up on a deeply nested document
+        # (`RecursionError`). None of them may escape: an exception here would stop
+        # the bridge, and a retained message would stop it again at every start.
+        raise CommandFormError(Reason.INVALID_PAYLOAD, "payload is not valid JSON.")
     if not isinstance(obj, dict):
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, "payload doit etre un objet JSON."
+            Reason.INVALID_PAYLOAD, "payload must be a JSON object."
         )
     return obj
 
 
 def extract_request_id(payload: bytes) -> str:
-    """Tente d'extraire un `request_id` a des fins de CORRELATION d'ACK.
+    """Try to extract a `request_id` for ACK correlation.
 
-    Renvoie la valeur brute si elle est presente et de type chaine (meme si elle
-    n'est pas un UUID canonique), sinon la chaine vide. Ne valide RIEN : sert
-    uniquement a etiqueter un ACK de rejet lorsque le payload est par ailleurs
-    non recevable. La validite reelle du `request_id` est verifiee par
-    `parse_command`.
+    Returns the raw value if present and a string (even if it is not a canonical
+    UUID), otherwise the empty string. Validates nothing: it only serves to label
+    a rejection ACK when the payload is otherwise unacceptable. The actual
+    validity of `request_id` is checked by `parse_command`.
     """
     try:
         obj = decode_payload(payload)
@@ -179,10 +190,10 @@ def extract_request_id(payload: bytes) -> str:
 
 
 def parse_command(payload: bytes) -> Command:
-    """Decode et valide la FORME d'une commande. Leve `CommandFormError` sinon.
+    """Decode a command and validate its form, or raise `CommandFormError`.
 
-    Ne verifie ni borne, ni pas, ni expiration, ni existence du role dans le
-    profil : uniquement la structure et les types de base.
+    Checks neither bounds, nor step, nor expiry, nor whether the role exists in
+    the profile: only the structure and the base types.
     """
     obj = decode_payload(payload)
 
@@ -192,18 +203,18 @@ def parse_command(payload: bytes) -> Command:
     if missing:
         raise CommandFormError(
             Reason.INVALID_PAYLOAD,
-            f"champ(s) obligatoire(s) manquant(s) : {sorted(missing)}",
+            f"missing required field(s): {sorted(missing)}",
         )
     extra = keys - required
     if extra:
         raise CommandFormError(
-            Reason.INVALID_PAYLOAD, f"champ(s) non interprete(s) : {sorted(extra)}"
+            Reason.INVALID_PAYLOAD, f"uninterpreted field(s): {sorted(extra)}"
         )
 
     if not is_canonical_uuid4(obj["request_id"]):
         raise CommandFormError(
             Reason.INVALID_PAYLOAD,
-            f"request_id doit etre un UUID v4 canonique minuscule : {obj['request_id']!r}",
+            f"request_id must be a canonical lowercase UUID v4: {obj['request_id']!r}",
         )
 
     ts = _require_aware_datetime(obj["ts"], "ts")

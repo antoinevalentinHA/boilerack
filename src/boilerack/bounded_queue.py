@@ -1,11 +1,11 @@
-"""File FIFO bornee et deterministe.
+"""Bounded, deterministic FIFO queue.
 
-Primitive minimale dont le futur coeur aura besoin pour borner le travail en
-attente. Elle ne connait NI `request_id`, NI deduplication, NI priorite metier,
-NI worker : c'est une structure de donnees, pas un ordonnanceur.
+Minimal primitive the core uses to bound pending work. It knows nothing of
+`request_id`, deduplication, business priority or workers: it is a data
+structure, not a scheduler.
 
-Le rejet a la saturation est explicite (`QueueFull`) et l'extraction a vide l'est
-aussi (`QueueEmpty`) : aucune valeur sentinelle ambigue n'est renvoyee.
+Rejection on saturation is explicit (`QueueFull`), and so is getting from an
+empty queue (`QueueEmpty`): no ambiguous sentinel value is returned.
 """
 
 from __future__ import annotations
@@ -17,39 +17,39 @@ T = TypeVar("T")
 
 
 class QueueFull(Exception):
-    """Levee quand `put` est appele sur une file pleine."""
+    """Raised when `put` is called on a full queue."""
 
 
 class QueueEmpty(Exception):
-    """Levee quand `get` est appele sur une file vide."""
+    """Raised when `get` is called on an empty queue."""
 
 
 class BoundedQueue(Generic[T]):
-    """File FIFO a capacite fixe.
+    """Fixed-capacity FIFO queue.
 
-    Suit la profondeur courante et le maximum atteint depuis la creation, ce qui
-    permettra plus tard d'observer la pression sans instrumenter le coeur.
+    Tracks the current depth and the maximum reached since creation, so that
+    pressure can be observed without instrumenting the core.
     """
 
     def __init__(self, capacity: int) -> None:
         if capacity <= 0:
-            raise ValueError(f"la capacite doit etre strictement positive : {capacity!r}")
+            raise ValueError(f"capacity must be strictly positive: {capacity!r}")
         self._capacity = capacity
         self._items: deque[T] = deque()
         self._max_depth_observed = 0
 
     def put(self, item: T) -> None:
-        """Admet un element, ou leve `QueueFull` si la file est pleine."""
+        """Admit an item, or raise `QueueFull` if the queue is full."""
         if len(self._items) >= self._capacity:
-            raise QueueFull(f"file pleine (capacite={self._capacity})")
+            raise QueueFull(f"queue full (capacity={self._capacity})")
         self._items.append(item)
         if len(self._items) > self._max_depth_observed:
             self._max_depth_observed = len(self._items)
 
     def get(self) -> T:
-        """Retire et renvoie l'element le plus ancien, ou leve `QueueEmpty`."""
+        """Remove and return the oldest item, or raise `QueueEmpty`."""
         if not self._items:
-            raise QueueEmpty("file vide")
+            raise QueueEmpty("queue empty")
         return self._items.popleft()
 
     @property
@@ -58,12 +58,12 @@ class BoundedQueue(Generic[T]):
 
     @property
     def depth(self) -> int:
-        """Nombre d'elements actuellement en file."""
+        """Number of items currently queued."""
         return len(self._items)
 
     @property
     def max_depth_observed(self) -> int:
-        """Profondeur maximale atteinte depuis la creation."""
+        """Maximum depth reached since creation."""
         return self._max_depth_observed
 
     def __len__(self) -> int:

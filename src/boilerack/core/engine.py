@@ -1,42 +1,43 @@
-"""Moteur transactionnel generique.
+"""Generic transactional engine.
 
-Orchestre, pour chaque commande, la sequence contractuelle : validation,
-expiration, reservation d'identifiant, publication de `accepted`, ecriture via
-le transport, confirmation par relecture, verdict terminal, mise en cache et
-neutralisation des doublons. Il ne connait AUCUN transport reel : il ne parle
-qu'aux interfaces C2 (`Clock`, `VClient`, `MqttClient`).
+Orchestrates the contractual sequence for each command: validation, expiry,
+identifier reservation, publication of `accepted`, write through the transport,
+confirmation by read-back, terminal verdict, caching, and neutralisation of
+duplicates. It knows no real transport: it only talks to the C2 interfaces
+(`Clock`, `VClient`, `MqttClient`).
 
-Deux temps distincts, pour rester deterministe et sans attente reelle :
+Two distinct phases, to stay deterministic and free of real waiting:
 
-- `submit(message)` : ADMISSION. Decode, valide, deduplique, controle la file
-  bornee, reserve l'identifiant et publie `accepted`. N'ECRIT jamais.
-- `process_next()` : EXECUTION. Depile une commande admise, revalide
-  l'expiration, ecrit UNE fois, confirme par relecture, conclut.
+- `submit(message)`: admission. Decodes, validates, deduplicates, checks the
+  bounded queue, reserves the identifier and publishes `accepted`. Never writes.
+- `process_next()`: execution. Dequeues an admitted command, re-checks expiry,
+  writes once, confirms by read-back, concludes.
 
-Cette separation permet a un test de faire expirer une commande PENDANT son
-attente en file, entre l'admission et l'execution.
+This separation lets a test expire a command while it waits in the queue,
+between admission and execution.
 
-Doctrine appliquee :
+Doctrine applied:
 
-- « Le coeur ne suppose jamais qu'une commande a reussi. Seule une relecture
-  conforme permet d'emettre `applied`. »
-- Frontiere transport (arbitrages 1.a / 1.b) : seul `DAEMON_UNREACHABLE` prouve
-  qu'aucune ecriture n'a ete emise (`bridge_unavailable`) ; `UNKNOWN_COMMAND`
-  est un defaut permanent (`unsupported_command`) ; `TIMEOUT`,
-  `UNUSABLE_OUTPUT`, `TRANSPORT_ERROR` -- ET TOUT STATUT IMPREVU -- peuvent
-  avoir emis l'ecriture -> jamais `bridge_unavailable`, relecture puis
-  `applied`/`timeout`. Seul un statut EXPLICITEMENT demontre « non emis » peut
-  produire `bridge_unavailable`.
-- Publication de `accepted` (arbitrage 2, fail-closed) : si l'ACK `accepted`
-  echoue de facon ETABLIE avant l'ecriture, la commande n'est PAS executee.
-- Un echec de publication ne transforme jamais une commande en succes ; le
-  verdict est decide par le fait physique, la livraison MQTT est un fait
-  distinct, sans retry automatique.
-- CONCLUSION GARANTIE : toute transaction admise (identifiant reserve dans
-  `in_flight`) produit un verdict terminal, met ce verdict en cache AVANT toute
-  publication, et libere `in_flight`. Aucune exception de transport n'abandonne
-  une transaction en vol. La frontiere avant/apres invocation de l'ecriture est
-  EXPLICITE (`write_invoked`), jamais deduite implicitement d'une exception.
+- "The core never assumes that a command succeeded. Only a matching read-back
+  allows `applied` to be emitted."
+- Transport boundary (decisions 1.a / 1.b): only `DAEMON_UNREACHABLE` proves
+  that no write was emitted (`bridge_unavailable`); `UNKNOWN_COMMAND` is a
+  permanent fault (`unsupported_command`); `TIMEOUT`, `UNUSABLE_OUTPUT`,
+  `TRANSPORT_ERROR` -- and any unforeseen status -- may have emitted the write
+  -> never `bridge_unavailable`, but a read-back, then `applied`/`timeout`.
+  Only a status explicitly shown to mean "not emitted" may yield
+  `bridge_unavailable`.
+- Publication of `accepted` (decision 2, fail-closed): if publishing the
+  `accepted` ACK is known to have failed before the write, the command is not
+  executed.
+- A publication failure never turns a command into a success; the verdict is
+  decided by the physical fact, and MQTT delivery is a separate fact, with no
+  automatic retry.
+- Guaranteed conclusion: every admitted transaction (identifier reserved in
+  `in_flight`) produces a terminal verdict, caches it before any publication,
+  and releases `in_flight`. No transport exception abandons a transaction in
+  flight. The boundary before/after invoking the write is explicit
+  (`write_invoked`), never inferred from an exception.
 """
 
 from __future__ import annotations
@@ -57,23 +58,23 @@ from boilerack.bounded_queue import BoundedQueue, QueueEmpty
 from boilerack.transport.mqtt import Message, MqttClient, PublishHandle
 from boilerack.transport.vclient import TransportStatus, VClient
 
-# Observabilite minimale (C4) : les `except Exception` conservateurs ci-dessous
-# convertissent une erreur en verdict prudent SANS jamais fabriquer un faux
-# succes. On les rend VISIBLES via `logging`, sans changer aucun verdict. Aucun
-# secret ni payload complet n'est journalise : uniquement `request_id`, role,
-# etape et TYPE d'exception. La journalisation est capturable en test (`caplog`).
+# Minimal observability (C4): the conservative `except Exception` clauses below
+# turn an error into a cautious verdict without ever fabricating a success. They
+# are made visible through `logging`, without changing any verdict. No secret and
+# no full payload is logged: only `request_id`, role, step and exception type.
+# Logging can be captured in tests (`caplog`).
 logger = logging.getLogger(__name__)
 
-# Statuts d'ecriture qui prouvent, de facon TYPEE, qu'aucune ecriture n'a ete
-# emise. Eux seuls autorisent `bridge_unavailable`. Tout autre statut connu
-# (`OK`, `TIMEOUT`, `UNUSABLE_OUTPUT`, `TRANSPORT_ERROR`) OU IMPREVU est traite
-# comme « potentiellement emis » : relecture puis `applied`/`timeout`.
+# Write statuses that prove, in a typed way, that no write was emitted. They
+# alone allow `bridge_unavailable`. Any other known status (`OK`, `TIMEOUT`,
+# `UNUSABLE_OUTPUT`, `TRANSPORT_ERROR`), or an unforeseen one, is treated as
+# "possibly emitted": read-back, then `applied`/`timeout`.
 _PROVEN_NOT_EMITTED = frozenset({TransportStatus.DAEMON_UNREACHABLE})
 
-# Statuts « potentiellement emis » explicitement cartographies (les six statuts
-# actuels). Conserve a titre documentaire : le code ne s'appuie PAS sur cette
-# liste pour decider (un statut absent est traite comme potentiellement emis),
-# afin qu'un futur statut ne bascule jamais par defaut vers « non emis ».
+# Statuses explicitly mapped as "possibly emitted". Kept for documentation: the
+# code does not rely on this set to decide (a status missing from it is treated as
+# possibly emitted), so that a future status never falls into "not emitted" by
+# default.
 _MAYBE_EMITTED = frozenset(
     {
         TransportStatus.OK,
@@ -89,12 +90,16 @@ DEFAULT_CONFIRM_INTERVAL_SECONDS = 0.5
 DEFAULT_ACK_TOPIC_PREFIX = "boilerack/ack"
 _UNKNOWN_ROLE_TOPIC = "_unknown"
 
+# Longest unvalidated `role` used as a topic segment. Brokers limit both the length
+# and the number of levels (200 for Mosquitto).
+_ROLE_TOPIC_MAX = 64
+
 _ACK_QOS = 1
 _ACK_RETAIN = False
 
 
 class TransactionalCore:
-    """Coeur transactionnel, pilote par un profil declaratif."""
+    """Transactional core, driven by a declarative profile."""
 
     def __init__(
         self,
@@ -110,9 +115,9 @@ class TransactionalCore:
         ack_topic_prefix: str = DEFAULT_ACK_TOPIC_PREFIX,
     ) -> None:
         if confirm_budget_s < 0:
-            raise ValueError("confirm_budget_s doit etre >= 0.")
+            raise ValueError("confirm_budget_s must be >= 0.")
         if confirm_interval_s <= 0:
-            raise ValueError("confirm_interval_s doit etre > 0.")
+            raise ValueError("confirm_interval_s must be > 0.")
         self._clock = clock
         self._vclient = vclient
         self._mqtt = mqtt
@@ -124,54 +129,55 @@ class TransactionalCore:
         self._confirm_interval_s = float(confirm_interval_s)
         self._ack_prefix = ack_topic_prefix
 
-    # -- couture d'entree MQTT ----------------------------------------------
+    # -- MQTT input seam ----------------------------------------------------
 
     def attach(self, mqtt: MqttClient | None = None) -> None:
-        """Enregistre `submit` comme handler de message entrant.
+        """Register `submit` as the incoming message handler.
 
-        La voie d'entree reste minimale : chaque `Message` recu est soumis a
-        l'admission. Le pilotage de l'execution (`process_next`) reste explicite.
+        The input path stays minimal: each `Message` received is submitted for
+        admission. Driving execution (`process_next`) remains explicit.
         """
         target = mqtt if mqtt is not None else self._mqtt
-        # `submit` rend `Ack | None`, la ou `MessageHandler` est typé
-        # `Callable[[Message], None]` : l'ecart est DELIBERE. W1 §11.4 interdit
-        # d'y toucher — « MUST NOT modifier la signature de `MessageHandler`
-        # pour la recuperer » — la valeur rendue etant ignoree par le transport,
-        # l'acquittement passant par MQTT et jamais par un retour d'appel.
+        # `submit` returns `Ack | None` where `MessageHandler` is typed
+        # `Callable[[Message], None]`: the mismatch is deliberate. W1 §11.4 forbids
+        # touching it -- "MUST NOT change the signature of `MessageHandler` to
+        # retrieve it" -- since the transport ignores the returned value and the
+        # acknowledgement travels over MQTT, never through a call's return value.
         target.set_message_handler(self.submit)  # type: ignore[arg-type]
 
     # -- admission -----------------------------------------------------------
 
     def submit(self, message: Message) -> Ack | None:
-        """Admet (ou rejette) une commande. N'ECRIT jamais.
+        """Admit (or reject) a command. Never writes.
 
-        Renvoie l'ACK immediat (`accepted` ou rejet terminal), le verdict rejoue
-        pour un doublon deja conclu, ou `None` pour un doublon encore en vol.
+        Returns the immediate ACK (`accepted` or a terminal rejection), the replayed
+        verdict for an already concluded duplicate, or `None` for a duplicate still
+        in flight.
         """
         payload = message.payload
         request_id = extract_request_id(payload)
         canonical = is_canonical_uuid4(request_id)
 
-        # Deduplication (uniquement pour un request_id canonique : sans lui, il
-        # n'y a pas d'identite stable a dedupliquer).
+        # Deduplication applies only to a canonical request_id: without one, there
+        # is no stable identity to deduplicate on.
         if canonical:
             replayed = self._terminal.get(request_id)
             if replayed is not None:
-                # Rejeu du verdict terminal, SANS reexecution. Publication au
-                # mieux : le verdict est deja en cache, un echec MQTT ne le perd
-                # pas et ne fait pas remonter d'exception.
+                # Replay the terminal verdict without re-executing. Best-effort
+                # publication: the verdict is already cached, so an MQTT failure
+                # neither loses it nor raises an exception.
                 self._publish_terminal(replayed, self._topic_role(payload))
                 return replayed
             if self._in_flight.contains(request_id):
-                # Doublon en vol : aucun second travail, pas de nouveau accepted ;
-                # le verdict de la transaction initiale suffira.
+                # In-flight duplicate: no second execution, no new `accepted`; the
+                # verdict of the initial transaction is enough.
                 return None
 
         result = validate(payload, self._profile, self._clock.now())
 
         if isinstance(result, Rejection):
-            # Rejet d'admission : aucun `in_flight` n'a ete reserve. On met le
-            # verdict en cache (si canonique) AVANT de publier au mieux.
+            # Rejected at admission: no `in_flight` entry was reserved. Cache the
+            # verdict (if canonical) before the best-effort publication.
             ack = Ack.rejected(request_id, result.reason)
             if canonical:
                 self._terminal.put(request_id, ack)
@@ -184,26 +190,26 @@ class TransactionalCore:
         request_id = validated.command.request_id
         role = validated.spec.role
 
-        # Saturation : ne PAS reserver l'identifiant, pas de `accepted`.
-        # `queue_full` est un verdict terminal, mis en cache comme tout verdict.
+        # Saturation: do not reserve the identifier, and send no `accepted`.
+        # `queue_full` is a terminal verdict, cached like any other.
         if self._queue.depth >= self._queue.capacity:
             return self._conclude(
                 request_id, Ack.rejected(request_id, Reason.QUEUE_FULL), role
             )
 
-        # Place disponible : reserver, publier `accepted`, PUIS mettre en file.
-        # A partir de la reservation, TOUT chemin de sortie passe par un verdict
-        # terminal + liberation de `in_flight` : le `try/except` garantit qu'une
-        # exception de transport (p. ex. MQTT injoignable a la publication de
-        # `accepted`) ne laisse jamais l'identifiant coince en vol.
+        # Room available: reserve, publish `accepted`, then enqueue. From the
+        # reservation on, every exit path goes through a terminal verdict and the
+        # release of `in_flight`: the `try/except` guarantees that a transport
+        # exception (e.g. MQTT unreachable while publishing `accepted`) never
+        # leaves the identifier stuck in flight.
         self._in_flight.reserve(request_id)
         try:
             accepted = Ack.accepted(request_id)
             handle = self._publish_ack(accepted, role)
 
-            # Arbitrage 2 (fail-closed) : echec ETABLI de `accepted` avant
-            # ecriture. Un handle simplement demande (ni confirme ni echoue)
-            # n'est PAS un echec : on ne bloque pas en attente du PUBACK.
+            # Decision 2 (fail-closed): `accepted` is known to have failed before
+            # the write. A handle that is merely requested (neither confirmed nor
+            # failed) is not a failure: we do not block waiting for the PUBACK.
             if handle is not None and handle.failed:
                 return self._conclude(
                     request_id,
@@ -214,11 +220,11 @@ class TransactionalCore:
             self._queue.put(validated)
             return accepted
         except Exception as exc:
-            # Exception apres reservation mais AVANT toute invocation d'ecriture
-            # (la mise en file n'ecrit rien) : la commande n'est pas executee.
-            # Verdict fail-closed, `in_flight` libere, aucune ecriture physique.
+            # Exception after reservation but before any write invocation
+            # (enqueuing writes nothing): the command is not executed. Fail-closed
+            # verdict, `in_flight` released, no physical write.
             logger.warning(
-                "exception a l'admission apres reservation, fail-closed "
+                "exception during admission after reservation, fail-closed "
                 "bridge_unavailable request_id=%s role=%s exc=%s",
                 request_id,
                 role,
@@ -233,7 +239,7 @@ class TransactionalCore:
     # -- execution -----------------------------------------------------------
 
     def process_next(self) -> Ack | None:
-        """Execute la prochaine commande admise, ou `None` si la file est vide."""
+        """Execute the next admitted command; return `None` if the queue is empty."""
         try:
             validated = self._queue.get()
         except QueueEmpty:
@@ -242,14 +248,14 @@ class TransactionalCore:
         request_id = validated.command.request_id
         role = validated.spec.role
 
-        # `_run_transaction` ne leve JAMAIS : il renvoie toujours un verdict
-        # terminal, y compris sur exception de transport. La conclusion (cache +
-        # liberation de `in_flight` + publication au mieux) est centralisee ici.
+        # `_run_transaction` never raises: it always returns a terminal verdict,
+        # even on a transport exception. The conclusion (cache + release of
+        # `in_flight` + best-effort publication) is centralised here.
         verdict = self._run_transaction(validated)
         return self._conclude(request_id, verdict, role)
 
     def drain(self) -> list[Ack]:
-        """Execute toutes les commandes admises en attente, dans l'ordre FIFO."""
+        """Execute all pending admitted commands, in FIFO order."""
         verdicts: list[Ack] = []
         while True:
             ack = self.process_next()
@@ -259,65 +265,65 @@ class TransactionalCore:
         return verdicts
 
     def _run_transaction(self, validated: ValidatedCommand) -> Ack:
-        """Deroule une transaction admise et renvoie TOUJOURS un verdict terminal.
+        """Run an admitted transaction and always return a terminal verdict.
 
-        Ne leve jamais : toute exception de transport est convertie en verdict,
-        selon la frontiere EXPLICITE `write_invoked` :
+        Never raises: any transport exception is converted into a verdict,
+        according to the explicit `write_invoked` boundary:
 
-        - exception AVANT invocation de l'ecriture  -> `bridge_unavailable`
-          (non emise) ;
-        - exception A PARTIR de l'invocation (ecriture ou confirmation) ->
-          ecriture consideree comme POTENTIELLEMENT emise : on tente la
-          confirmation, `applied` si elle confirme, sinon `timeout`.
+        - exception before the write is invoked -> `bridge_unavailable` (not
+          emitted);
+        - exception from the invocation on (write or confirmation) -> the write is
+          considered possibly emitted: confirmation is attempted, giving `applied`
+          if it confirms, otherwise `timeout`.
 
-        Une SEULE invocation d'ecriture par transaction, jamais de retry.
+        Exactly one write invocation per transaction, never a retry.
         """
         request_id = validated.command.request_id
         spec = validated.spec
 
-        # Revalidation de l'expiration IMMEDIATEMENT avant l'ecriture. Aucune
-        # ecriture n'est encore invoquee : une commande expiree ici est rejetee.
+        # Re-check expiry immediately before the write. No write has been invoked
+        # yet: a command that has expired here is rejected.
         if self._clock.now() >= validated.command.expires_at:
             return Ack.rejected(request_id, Reason.EXPIRED)
 
-        assert spec.write is not None  # garanti : un role lecture seule est rejete
+        assert spec.write is not None  # guaranteed: a read-only role is rejected
 
         write_invoked = False
         try:
             write_command = spec.write
             write_value = float(validated.target)
-            # --- FRONTIERE : tout ce qui suit peut avoir sollicite la chaudiere.
+            # --- BOUNDARY: anything below may have reached the boiler.
             write_invoked = True
             write = self._vclient.write(write_command, write_value)
             status = write.status
 
             if status in _PROVEN_NOT_EMITTED:
-                # Preuve TYPEE qu'aucune ecriture n'a ete emise.
+                # Typed proof that no write was emitted.
                 return Ack.rejected(request_id, Reason.BRIDGE_UNAVAILABLE)
             if status is TransportStatus.UNKNOWN_COMMAND:
-                # Defaut permanent : commande declaree non reconnue par le transport.
+                # Permanent fault: declared command not recognised by the transport.
                 return Ack.rejected(request_id, Reason.UNSUPPORTED_COMMAND)
-            # Tout autre statut connu (`OK`, `TIMEOUT`, `UNUSABLE_OUTPUT`,
-            # `TRANSPORT_ERROR`) OU IMPREVU : potentiellement emis -> relecture.
-            # On ne pretend jamais l'absence d'ecriture par defaut.
+            # Any other known status (`OK`, `TIMEOUT`, `UNUSABLE_OUTPUT`,
+            # `TRANSPORT_ERROR`), or an unforeseen one: possibly emitted ->
+            # read-back. The absence of a write is never assumed by default.
             return self._confirm(validated)
         except Exception as exc:
             if not write_invoked:
-                # Exception avant l'invocation de l'ecriture : rien n'a ete emis.
+                # Exception before the write was invoked: nothing was emitted.
                 logger.warning(
-                    "exception AVANT invocation d'ecriture, non emise -> "
+                    "exception before write invocation, not emitted -> "
                     "bridge_unavailable request_id=%s role=%s exc=%s",
                     request_id,
                     spec.role,
                     type(exc).__name__,
                 )
                 return Ack.rejected(request_id, Reason.BRIDGE_UNAVAILABLE)
-            # Exception A PARTIR de l'invocation : l'ecriture a pu etre emise. On
-            # ne la rejoue pas ; on tente une confirmation. Si meme la
-            # confirmation echoue, verdict `timeout` (jamais `bridge_unavailable`).
+            # Exception from the invocation on: the write may have been emitted.
+            # Do not replay it; attempt a confirmation. If even the confirmation
+            # fails, the verdict is `timeout` (never `bridge_unavailable`).
             logger.warning(
-                "exception A PARTIR de l'invocation d'ecriture (potentiellement "
-                "emise), tentative de confirmation request_id=%s role=%s exc=%s",
+                "exception from write invocation onwards (possibly "
+                "emitted), attempting confirmation request_id=%s role=%s exc=%s",
                 request_id,
                 spec.role,
                 type(exc).__name__,
@@ -326,7 +332,7 @@ class TransactionalCore:
                 return self._confirm(validated)
             except Exception as exc2:
                 logger.warning(
-                    "confirmation en echec apres exception d'ecriture -> timeout "
+                    "confirmation failed after write exception -> timeout "
                     "request_id=%s role=%s exc=%s",
                     request_id,
                     spec.role,
@@ -343,16 +349,16 @@ class TransactionalCore:
         while True:
             try:
                 read = self._vclient.read(spec.read)
-                # `ReadResult` durci : OK implique une valeur finie ; une lecture
-                # non OK (y compris sortie NaN/inexploitable) ne confirme rien.
+                # Hardened `ReadResult`: OK implies a finite value; a non-OK read
+                # (including NaN/unusable output) confirms nothing.
                 confirmed = read.ok and _confirms(
                     read.value, target, spec.confirm_tolerance, spec
                 )
             except Exception as exc:
-                # Une lecture qui echoue ne confirme rien : on n'abandonne pas la
-                # confirmation, on epuise le budget avant de conclure `timeout`.
+                # A failing read confirms nothing: do not abandon confirmation,
+                # exhaust the budget before concluding `timeout`.
                 logger.warning(
-                    "lecture de confirmation en echec (ne confirme pas) "
+                    "confirmation read failed (confirms nothing) "
                     "request_id=%s role=%s exc=%s",
                     request_id,
                     spec.role,
@@ -365,25 +371,25 @@ class TransactionalCore:
                 return Ack.timeout(request_id)
             self._clock.sleep(self._confirm_interval_s)
 
-    # -- cloture et publication ---------------------------------------------
+    # -- conclusion and publication -----------------------------------------
 
     def _conclude(self, request_id: str, verdict: Ack, role: str) -> Ack:
-        """Conclut une transaction : cache AVANT publication, `in_flight` libere.
+        """Conclude a transaction: cache before publishing, release `in_flight`.
 
-        Le verdict est decide par le FAIT PHYSIQUE. On le memorise puis on libere
-        l'identifiant AVANT toute tentative de publication : une livraison MQTT
-        ratee -- echec etabli OU exception -- ne change ni ne perd le verdict, et
-        n'est jamais retentee (pas de retry MQTT en v1).
+        The verdict is decided by the physical fact. It is stored and the
+        identifier released before any publication attempt: a failed MQTT delivery
+        -- known failure or exception -- neither changes nor loses the verdict, and
+        is never retried (no MQTT retry in v1).
 
-        `in_flight.release` est un `discard` : l'appeler pour un identifiant non
-        reserve (rejet `queue_full`) est un no-op sans effet de bord.
+        `in_flight.release` is a `discard`: calling it for an identifier that was
+        not reserved (`queue_full` rejection) is a no-op without side effects.
 
-        INVARIANT (contre-verification C3, reserve theorique) : avec les
-        implementations memoire actuelles, `terminal_cache.put` (verdict toujours
-        terminal ici) et `in_flight.release` (`set.discard`) NE LEVENT PAS. Ce
-        flux n'est donc pas enveloppe d'un `try/except` qui pourrait masquer une
-        corruption interne du cache. Une eventuelle levee ici signalerait un
-        defaut de programmation, a traiter comme tel, pas a absorber.
+        Invariant (C3 cross-check, theoretical reservation): with the current
+        in-memory implementations, `terminal_cache.put` (the verdict is always
+        terminal here) and `in_flight.release` (`set.discard`) do not raise. This
+        flow is therefore not wrapped in a `try/except`, which could hide internal
+        corruption of the cache. An exception raised here would be a programming
+        error, to be handled as such, not absorbed.
         """
         self._terminal.put(request_id, verdict)
         self._in_flight.release(request_id)
@@ -391,20 +397,29 @@ class TransactionalCore:
         return verdict
 
     def _publish_terminal(self, ack: Ack, role: str) -> None:
-        """Publie un verdict terminal AU MIEUX : toute erreur est absorbee.
+        """Publish a terminal verdict, best effort: any error is absorbed.
 
-        Le verdict est deja en cache avant cet appel : ni un echec etabli de
-        publication, ni une exception de transport ne doivent le perdre ni le
-        faire remonter au demandeur.
+        The verdict is already cached before this call: neither a known publication
+        failure nor a transport exception may lose it or propagate to the
+        requester.
         """
+        # One line per verdict, for the operator. Values coming from the message go through
+        # %r, so that they cannot forge a log line, and are truncated.
+        logger.info(
+            "verdict request_id=%.80r role=%.80r status=%s reason=%s",
+            ack.request_id,
+            role,
+            ack.status.value,
+            ack.reason.value if ack.reason is not None else "none",
+        )
         try:
             self._publish_ack(ack, role)
         except Exception as exc:
-            # Verdict deja en cache : une publication ratee ne le perd pas et ne
-            # remonte pas. On la rend visible sans changer le verdict.
+            # Verdict already cached: a failed publication neither loses it nor
+            # propagates. Make it visible without changing the verdict.
             logger.warning(
-                "publication terminale au mieux en echec, verdict conserve "
-                "request_id=%s role=%s exc=%s",
+                "best-effort terminal publication failed, verdict kept "
+                "request_id=%.80r role=%.80r exc=%s",
                 ack.request_id,
                 role,
                 type(exc).__name__,
@@ -417,10 +432,16 @@ class TransactionalCore:
         )
 
     def _topic_role(self, payload: bytes) -> str:
-        """Deduit le role de topic depuis le payload, pour un ACK de rejet.
+        """Derive the topic role from the payload, for a rejection ACK.
 
-        Utilise le champ `role` s'il est une chaine non vide, sinon un bucket
-        neutre : un rejet de forme peut ne pas exposer de role valable.
+        Uses the `role` field if it can be a topic segment, otherwise a neutral
+        bucket: a form rejection may not expose any valid role.
+
+        The field is not validated at this point. A broker closes the connection of
+        a client publishing a topic with a control character or too many levels; the
+        QoS 1 message would then be sent again at each reconnection, keeping the
+        bridge offline for good. A wildcard is refused by Paho, which would leave the
+        requester without a verdict.
         """
         from boilerack.core.command import decode_payload, CommandFormError
 
@@ -429,7 +450,15 @@ class TransactionalCore:
         except CommandFormError:
             return _UNKNOWN_ROLE_TOPIC
         role = obj.get("role")
-        return role if isinstance(role, str) and role != "" else _UNKNOWN_ROLE_TOPIC
+        if (
+            not isinstance(role, str)
+            or not 0 < len(role) <= _ROLE_TOPIC_MAX
+            or not role.isprintable()
+            or "+" in role
+            or "#" in role
+        ):
+            return _UNKNOWN_ROLE_TOPIC
+        return role
 
     # -- inspection ----------------------------------------------------------
 
@@ -456,13 +485,13 @@ class TransactionalCore:
 def _confirms(
     read_value: float | None, target: float, tolerance: float, spec: CommandSpec
 ) -> bool:
-    """Vrai si la valeur relue confirme la cible, selon le type du role.
+    """Return true if the value read back confirms the target, by role type.
 
-    - entier : egalite exacte (`read == target`) ;
-    - flottant : `abs(read - target) <= confirm_tolerance`.
+    - integer: exact equality (`read == target`);
+    - float: `abs(read - target) <= confirm_tolerance`.
 
-    `read_value` est fini par construction (`ReadResult` OK). La comparaison
-    n'applique aucun clamp ni valeur par defaut.
+    `read_value` is finite by construction (OK `ReadResult`). The comparison
+    applies no clamping and no default value.
     """
     from boilerack.core.profile import ValueType
 

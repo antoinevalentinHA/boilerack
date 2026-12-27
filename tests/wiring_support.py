@@ -158,8 +158,8 @@ class VClientEnregistreur:
     par defaut silencieuse.
     """
 
-    def __init__(self, lectures: dict | None = None) -> None:
-        self._lectures: dict = dict(lectures or {})
+    def __init__(self, readings: dict | None = None) -> None:
+        self._lectures: dict = dict(readings or {})
         self.appels: list = []
         self._en_cours = False
         self.recouvrements = 0
@@ -174,16 +174,16 @@ class VClientEnregistreur:
 
     # -- protocole VClient / MeasurementReader --------------------------------
 
-    def _entrer(self, quoi: str, command: str, value=None):
+    def _entrer(self, what: str, command: str, value=None):
         if self._en_cours:
             self.recouvrements += 1
             raise OperationVClientSimultanee(
-                f"operation vclient simultanee : {quoi} {command}"
+                f"operation vclient simultanee : {what} {command}"
             )
         self._en_cours = True
-        self.appels.append((quoi, command, value))
+        self.appels.append((what, command, value))
         if self.pendant is not None:
-            self.pendant(quoi, command, value)
+            self.pendant(what, command, value)
 
     def read(self, command: str) -> ReadResult:
         self._entrer("read", command)
@@ -208,7 +208,7 @@ class VClientEnregistreur:
         return tuple(a for a in self.appels if a[0] == "write")
 
     @property
-    def lectures(self) -> tuple:
+    def readings(self) -> tuple:
         return tuple(a for a in self.appels if a[0] == "read")
 
 
@@ -254,18 +254,18 @@ def sans_bloquer(action, *, delai: float = 5.0):
     """
     issue: dict = {}
 
-    def cible() -> None:
+    def target() -> None:
         try:
-            issue["valeur"] = action()
+            issue["value"] = action()
         except BaseException as exc:  # repropagee telle quelle ci-dessous
             issue["exception"] = exc
 
-    fil = threading.Thread(target=cible, daemon=True)
+    fil = threading.Thread(target=target, daemon=True)
     fil.start()
     fil.join(timeout=delai)
     if "exception" in issue:
         # L'erreur reelle doit remonter a l'appelant, sans etre maquillee en
         # « operation bloquante » : les deux defauts sont distincts.
         raise issue["exception"]
-    assert "valeur" in issue, "operation bloquante : aucune main rendue dans le delai"
-    return issue["valeur"]
+    assert "value" in issue, "operation bloquante : aucune main rendue dans le delai"
+    return issue["value"]

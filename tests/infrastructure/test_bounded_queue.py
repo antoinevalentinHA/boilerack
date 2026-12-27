@@ -26,7 +26,7 @@ def test_rejet_si_pleine() -> None:
     q: BoundedQueue[str] = BoundedQueue(2)
     q.put("a")
     q.put("b")
-    with pytest.raises(QueueFull, match="capacite=2"):
+    with pytest.raises(QueueFull, match="capacity=2"):
         q.put("c")
 
 

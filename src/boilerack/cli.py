@@ -1,34 +1,32 @@
-"""Point d'entree utilisateur de Boilerack (lot C10).
+"""Boilerack user entry point (lot C10).
 
-Deux chemins publics, **strictement equivalents**, servis par la meme fonction :
+Two public, strictly equivalent paths, served by the same function:
 
-    boilerack --config /chemin/boilerack.toml
-    python -m boilerack --config /chemin/boilerack.toml
+    boilerack --config /path/to/boilerack.toml
+    python -m boilerack --config /path/to/boilerack.toml
 
-Le module `__main__` ne porte aucune logique propre : il delegue a `main` et
-projette son resultat.
+The `__main__` module carries no logic of its own: it delegates to `main` and
+turns its result into the exit code.
 
-CE MODULE EST LA RACINE DU PROCESSUS
-    C'est a ce titre, et a ce titre seul, qu'il configure la journalisation. Une
-    bibliotheque ne doit jamais imposer sa politique de journaux a son
-    appelant ; C9 l'a explicitement refuse. Importer ce module ne touche a rien :
-    seul l'appel de `main` prend possession du processus.
+THIS MODULE IS THE PROCESS ROOT
+    For that reason alone, it configures logging. A library must never impose its
+    logging policy on its caller, and C9 explicitly refused to. Importing this
+    module touches nothing: only calling `main` takes ownership of the process.
 
-`main` REND UN ENTIER
-    Elle ne quitte jamais le processus. Le script installe execute
-    `sys.exit(main())` — c'est le gabarit standard de l'ecosysteme —, `__main__`
-    fait de meme, et un test peut ecrire `assert main([...]) == 0` sans capturer
-    d'exception.
+`main` RETURNS AN INTEGER
+    It never exits the process. The installed script runs `sys.exit(main())` (the
+    standard template), `__main__` does the same, and a test can write
+    `assert main([...]) == 0` without catching an exception.
 
-    Nuance assumee : l'analyseur d'arguments leve `SystemExit` depuis l'interieur
-    de `main` pour une option invalide (`2`) et pour `--help` (`0`). Ces sorties
-    traversent volontairement. Les intercepter pour uniformiser obligerait a
-    traiter `--help` comme une erreur.
+    One accepted caveat: the argument parser raises `SystemExit` from inside
+    `main` for an invalid option (`2`) and for `--help` (`0`). These exits pass
+    through deliberately. Intercepting them for uniformity would mean treating
+    `--help` as an error.
 
-FRONTIERE CONFIGURATION / EXECUTION
-    Tout ce qui precede `run_lifecycle` peut devenir une erreur de configuration,
-    presentee sans trace d'appels et rendue en `2`. A partir de `run_lifecycle`,
-    aucune exception n'est traduite : une panne garde sa trace et son code natif.
+CONFIGURATION / EXECUTION BOUNDARY
+    Anything before `run_lifecycle` may become a configuration error, shown
+    without a traceback and returned as `2`. From `run_lifecycle` onwards, no
+    exception is translated: a failure keeps its traceback and native exit code.
 """
 
 from __future__ import annotations
@@ -43,61 +41,60 @@ from boilerack.lifecycle import run_lifecycle
 
 __all__ = ["LOG_LEVELS", "CODE_CONFIGURATION", "build_parser", "main"]
 
-#: Jeu FERME de niveaux acceptes. `logging` en accepterait bien d'autres —
-#: entiers arbitraires, niveaux personnalises — sans qu'aucun ait de sens ici.
+#: CLOSED set of accepted levels. `logging` would accept many others (arbitrary
+#: integers, custom levels), none of which makes sense here.
 LOG_LEVELS: Final = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 
-#: Convention Unix pour une erreur d'usage. C'est aussi le code que l'analyseur
-#: d'arguments rend deja de lui-meme : en retenir un autre pour le fichier de
-#: configuration creerait une incoherence avec « mauvaise option ».
+#: Unix convention for a usage error. It is also the code the argument parser already
+#: returns by itself: choosing another one for the configuration file would be
+#: inconsistent with "bad option".
 CODE_CONFIGURATION: Final = 2
 
-#: Horodatage, niveau, logger, message. Aucune couleur, aucune dependance. Un
-#: pont qui tourne en continu produit des lignes qu'il faut pouvoir situer, et
-#: un lancement manuel n'ajoute aucun horodatage de lui-meme.
+#: Timestamp, level, logger, message. No colours, no dependency. A bridge that runs
+#: continuously produces lines that must be placed in time, and a manual launch adds
+#: no timestamp of its own.
 _LOG_FORMAT: Final = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 _PROG: Final = "boilerack"
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Analyseur d'arguments. Aucun effet de bord."""
+    """Argument parser. No side effects."""
     parser = argparse.ArgumentParser(
         prog=_PROG,
-        description="Pont MQTT de lecture pour chaudieres Viessmann via vcontrold.",
+        description="MQTT bridge for Viessmann boilers via vcontrold.",
     )
     parser.add_argument(
         "--config",
         required=True,
-        metavar="CHEMIN",
+        metavar="PATH",
         help=(
-            "chemin du fichier de configuration TOML (obligatoire ; aucun "
-            "emplacement par defaut n'est cherche)"
+            "path to the TOML configuration file (required; no default "
+            "location is searched)"
         ),
     )
     parser.add_argument(
         "--log-level",
         choices=LOG_LEVELS,
         default="INFO",
-        help="niveau de journalisation de cette execution (defaut : INFO)",
+        help="logging level for this run (default: INFO)",
     )
     return parser
 
 
-def _configurer_journalisation(niveau: str) -> None:
-    """Prend possession de la journalisation du processus.
+def _configure_logging(level: str) -> None:
+    """Take ownership of the process's logging.
 
-    `force` est indispensable : sans lui, la configuration simplifiee de la
-    bibliotheque standard **ne fait rien** lorsque la racine possede deja un
-    gestionnaire. Deux invocations successives avec des niveaux differents
-    laisseraient alors le premier en place, silencieusement.
+    `force` is essential: without it, `basicConfig` DOES NOTHING when the root
+    logger already has a handler. Two successive invocations with different levels
+    would then silently keep the first one.
 
-    Consequence a connaitre : les gestionnaires existants sont retires **et
-    fermes**. C'est legitime ici — cette fonction est la racine du processus —
-    mais cela impose aux tests de restaurer l'etat du logger racine.
+    Consequence to be aware of: existing handlers are removed AND CLOSED. That is
+    legitimate here, since this function is the process root, but it requires
+    tests to restore the state of the root logger.
     """
     logging.basicConfig(
-        level=getattr(logging, niveau),
+        level=getattr(logging, level),
         stream=sys.stderr,
         format=_LOG_FORMAT,
         force=True,
@@ -105,32 +102,38 @@ def _configurer_journalisation(niveau: str) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Analyse, configure, charge, puis execute. Rend le resultat logique.
+    """Parse, configure, load, then run. Returns the logical result.
 
-    Sequence :
+    Sequence:
 
-        analyse des arguments
-        configuration de la journalisation
-        chargement et validation de la configuration
-        ================= FRONTIERE =================
+        parse arguments
+        configure logging
+        load and validate the configuration
+        ================= BOUNDARY =================
         run_lifecycle(config)
 
-    Resultats : `0` pour un arret normal ou demande par `SIGTERM`, `130` pour un
-    arret demande par `SIGINT`, `2` pour une faute d'usage ou de configuration.
-    Une panne n'est pas rendue : elle remonte, avec sa trace, et Python en fait
-    un `1`.
+    Results: `0` for a normal stop or one requested by `SIGTERM`, `130` for a stop
+    requested by `SIGINT`, `2` for a usage or configuration mistake. A failure is
+    not returned: it propagates with its traceback, and Python turns it into a
+    `1`.
     """
     arguments = build_parser().parse_args(argv)
-    _configurer_journalisation(arguments.log_level)
+    _configure_logging(arguments.log_level)
 
     try:
         config = load_config(arguments.config)
-    except ConfigurationError as erreur:
-        # Pas de trace d'appels : la faute est dans le fichier, une pile
-        # designerait le code et n'apprendrait rien a qui edite un TOML.
-        print(f"{_PROG}: configuration invalide: {erreur}", file=sys.stderr)
+    except ConfigurationError as error:
+        # No traceback: the mistake is in the file, and a stack trace would point
+        # at the code and teach nothing to someone editing a TOML file.
+        print(f"{_PROG}: invalid configuration: {error}", file=sys.stderr)
         return CODE_CONFIGURATION
 
-    # A partir d'ici, plus rien n'est traduit : toute exception est une panne du
-    # programme ou de son environnement, et garde sa trace et son code natif.
+    logging.getLogger(__name__).info(
+        "starting topic_prefix=%r vclient=%r",
+        config.read_surface.prefix,
+        config.vclient.executable,
+    )
+
+    # From here on nothing is translated: any exception is a failure of the program
+    # or its environment, and keeps its traceback and native exit code.
     return run_lifecycle(config)

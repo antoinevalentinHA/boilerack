@@ -1,16 +1,14 @@
-"""Modeles de configuration technique des adaptateurs reels (C4).
+"""Technical configuration models of the concrete adapters (C4).
 
-Objets IMMUABLES et MINIMAUX, valides a la construction. Ils decrivent la
-surface de configuration dont les adaptateurs ont besoin ; ils ne chargent
-RIEN (pas de YAML, TOML ni variables d'environnement en C4) et ne contiennent
-aucun secret.
+Immutable, minimal objects, validated on construction. They describe the
+configuration surface the adapters need; they load nothing themselves (no YAML,
+TOML or environment variables) and contain no secret.
 
-`MqttConfig` ne divulgue jamais le mot de passe : sa representation le masque,
-afin qu'un `repr()` ou un log accidentel ne le fasse pas fuir.
+`MqttConfig` never discloses the password: its representation masks it, so that an
+accidental `repr()` or log line cannot leak it.
 
-`VclientConfig` porte les champs de configuration du futur adaptateur `vclient`.
-Il ne definit AUCUN format de commande ni cartographie de sortie : l'adaptateur
-`vclient` concret reste bloque tant que son contrat reel n'est pas caracterise.
+`VclientConfig` carries the configuration fields of the `vclient` adapters. It
+defines no command format and no output mapping: those belong to the adapters.
 """
 
 from __future__ import annotations
@@ -24,32 +22,32 @@ _MAX_PORT = 65535
 
 def _check_port(port: int, field: str) -> None:
     if not isinstance(port, int) or isinstance(port, bool):
-        raise ValueError(f"{field} doit etre un entier : {port!r}")
+        raise ValueError(f"{field} must be an integer: {port!r}")
     if not (_MIN_PORT <= port <= _MAX_PORT):
-        raise ValueError(f"{field} hors plage 1..65535 : {port!r}")
+        raise ValueError(f"{field} out of range 1..65535: {port!r}")
 
 
 def _check_positive_finite(value: float, field: str) -> None:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise ValueError(f"{field} doit etre numerique : {value!r}")
+        raise ValueError(f"{field} must be numeric: {value!r}")
     if not math.isfinite(value):
-        raise ValueError(f"{field} doit etre fini : {value!r}")
+        raise ValueError(f"{field} must be finite: {value!r}")
     if value <= 0:
-        raise ValueError(f"{field} doit etre strictement positif : {value!r}")
+        raise ValueError(f"{field} must be strictly positive: {value!r}")
 
 
 def _check_non_empty(value: str, field: str) -> None:
     if not isinstance(value, str) or value == "":
-        raise ValueError(f"{field} doit etre une chaine non vide : {value!r}")
+        raise ValueError(f"{field} must be a non-empty string: {value!r}")
 
 
 @dataclass(frozen=True, repr=False)
 class MqttConfig:
-    """Configuration minimale de l'adaptateur MQTT.
+    """Minimal configuration of the MQTT adapter.
 
-    Le mot de passe, s'il est fourni, n'est JAMAIS inclus dans `repr()`.
-    Aucun secret ne doit etre code en dur dans le depot : `username` et
-    `password` restent optionnels et fournis par l'appelant.
+    The password, if provided, is never included in `repr()`. No secret may be
+    hard-coded in the repository: `username` and `password` are optional and supplied
+    by the caller.
     """
 
     host: str
@@ -67,15 +65,14 @@ class MqttConfig:
         _check_port(self.port, "port")
         _check_non_empty(self.client_id, "client_id")
         if not isinstance(self.keepalive, int) or isinstance(self.keepalive, bool):
-            raise ValueError(f"keepalive doit etre un entier : {self.keepalive!r}")
+            raise ValueError(f"keepalive must be an integer: {self.keepalive!r}")
         if self.keepalive <= 0:
-            raise ValueError(f"keepalive doit etre strictement positif : {self.keepalive!r}")
+            raise ValueError(f"keepalive must be strictly positive: {self.keepalive!r}")
         _check_non_empty(self.command_topic, "command_topic")
         _check_non_empty(self.ack_topic_prefix, "ack_topic_prefix")
 
     def __repr__(self) -> str:
-        # Masque explicitement le mot de passe : seule sa PRESENCE est exposee,
-        # jamais sa valeur.
+        # Mask the password explicitly: only its presence is exposed, never its value.
         secret = "***" if self.password is not None else None
         return (
             f"MqttConfig(host={self.host!r}, port={self.port!r}, "
@@ -88,12 +85,12 @@ class MqttConfig:
 
 @dataclass(frozen=True)
 class VclientConfig:
-    """Configuration minimale du futur adaptateur `vclient`.
+    """Minimal configuration of the `vclient` adapters.
 
-    Porte uniquement des champs de configuration (chemin de l'executable, hote
-    et port optionnels du demon, budgets de temps). Ne definit AUCUNE commande
-    ni traduction de sortie : cela releve du contrat reel de `vclient`, non
-    encore caracterise (voir docs/design/c4-real-adapters.md).
+    Carries configuration fields only (executable path, optional daemon host and port,
+    time budgets). Defines no command and no output translation: those follow from the
+    actual `vclient` contract (see docs/design/c5-vclient-contract.md) and live in the
+    adapters.
     """
 
     executable: str

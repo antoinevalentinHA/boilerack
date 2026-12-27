@@ -44,22 +44,22 @@ def journalisation_restauree():
     **retire et ferme** les gestionnaires existants — y compris ceux de pytest.
     Sans cette fixture, un test contaminerait les suivants.
     """
-    racine = logging.getLogger()
-    anciens = racine.handlers[:]
-    niveau = racine.level
+    root = logging.getLogger()
+    anciens = root.handlers[:]
+    level = root.level
     yield
-    for handler in racine.handlers[:]:
-        racine.removeHandler(handler)
+    for handler in root.handlers[:]:
+        root.removeHandler(handler)
     for handler in anciens:
-        racine.addHandler(handler)
-    racine.setLevel(niveau)
+        root.addHandler(handler)
+    root.setLevel(level)
 
 
 @pytest.fixture
 def config_valide(tmp_path):
-    chemin = tmp_path / "boilerack.toml"
-    chemin.write_text(MINIMALE, encoding="utf-8")
-    return chemin
+    path = tmp_path / "boilerack.toml"
+    path.write_text(MINIMALE, encoding="utf-8")
+    return path
 
 
 @pytest.fixture
@@ -72,14 +72,14 @@ def lifecycle_double(monkeypatch):
     class _Double:
         def __init__(self) -> None:
             self.appels: list[RuntimeConfig] = []
-            self.resultat = 0
+            self.outcome = 0
             self.action = None
 
         def __call__(self, config, **kwargs):
             self.appels.append(config)
             if self.action is not None:
                 self.action()
-            return self.resultat
+            return self.outcome
 
     double = _Double()
     monkeypatch.setattr(boilerack.cli, "run_lifecycle", double)
@@ -120,8 +120,8 @@ def test_niveau_de_journalisation_invalide(capsys) -> None:
 
 
 def test_les_cinq_niveaux_sont_acceptes(config_valide, lifecycle_double) -> None:
-    for niveau in LOG_LEVELS:
-        assert main(["--config", str(config_valide), "--log-level", niveau]) == 0
+    for level in LOG_LEVELS:
+        assert main(["--config", str(config_valide), "--log-level", level]) == 0
     assert len(lifecycle_double.appels) == len(LOG_LEVELS)
 
 
@@ -151,13 +151,13 @@ def test_configuration_valide_appelle_le_cycle_de_vie(config_valide, lifecycle_d
 
 
 def test_resultat_zero_projete(config_valide, lifecycle_double) -> None:
-    lifecycle_double.resultat = 0
+    lifecycle_double.outcome = 0
     assert main(["--config", str(config_valide)]) == 0
 
 
 def test_resultat_130_projete(config_valide, lifecycle_double) -> None:
     """`SIGINT` : le resultat logique de C9 traverse sans etre traduit."""
-    lifecycle_double.resultat = 130
+    lifecycle_double.outcome = 130
     assert main(["--config", str(config_valide)]) == 130
 
 
@@ -169,7 +169,7 @@ def test_erreur_de_configuration_rend_deux_sans_trace(tmp_path, capsys) -> None:
     code = main(["--config", str(mauvais)])
     capture = capsys.readouterr()
     assert code == CODE_CONFIGURATION
-    assert "configuration invalide" in capture.err
+    assert "invalid configuration" in capture.err
     assert "[mqtt].hots" in capture.err
     assert "Traceback" not in capture.err
     assert capture.out == ""
@@ -178,7 +178,7 @@ def test_erreur_de_configuration_rend_deux_sans_trace(tmp_path, capsys) -> None:
 def test_fichier_absent_rend_deux(tmp_path, capsys) -> None:
     code = main(["--config", str(tmp_path / "nexiste.pas")])
     assert code == CODE_CONFIGURATION
-    assert "introuvable" in capsys.readouterr().err
+    assert "file not found" in capsys.readouterr().err
 
 
 def test_le_secret_n_apparait_dans_aucun_message(tmp_path, capsys, monkeypatch) -> None:
@@ -205,19 +205,19 @@ def test_une_panne_du_cycle_de_vie_n_est_pas_convertie(
     with pytest.raises(OSError) as capture:
         main(["--config", str(config_valide)])
     assert capture.value is origine
-    assert "configuration invalide" not in capsys.readouterr().err
+    assert "invalid configuration" not in capsys.readouterr().err
 
 
 def test_un_exception_group_traverse_intact(config_valide, lifecycle_double) -> None:
-    groupe = ExceptionGroup("echecs", [OSError("a"), RuntimeError("b")])
+    group = ExceptionGroup("failures", [OSError("a"), RuntimeError("b")])
 
     def lever():
-        raise groupe
+        raise group
 
     lifecycle_double.action = lever
     with pytest.raises(ExceptionGroup) as capture:
         main(["--config", str(config_valide)])
-    assert capture.value is groupe
+    assert capture.value is group
 
 
 def test_le_cycle_de_vie_n_est_pas_entoure_d_un_gestionnaire() -> None:
@@ -263,12 +263,12 @@ def test_l_import_ne_configure_rien() -> None:
 
 
 def test_l_import_seul_n_installe_aucun_gestionnaire() -> None:
-    racine = logging.getLogger()
-    avant = racine.handlers[:]
+    root = logging.getLogger()
+    avant = root.handlers[:]
     import importlib
 
     importlib.import_module("boilerack.cli")
-    assert racine.handlers == avant
+    assert root.handlers == avant
 
 
 def test_main_applique_le_niveau_demande(config_valide, lifecycle_double) -> None:
@@ -356,24 +356,24 @@ def test_main_module_ne_porte_aucune_logique() -> None:
     """`__main__.py` delegue et projette, rien de plus."""
     import boilerack
 
-    chemin = pathlib.Path(boilerack.__file__).with_name("__main__.py")
-    arbre = ast.parse(chemin.read_text(encoding="utf-8"))
+    path = pathlib.Path(boilerack.__file__).with_name("__main__.py")
+    arbre = ast.parse(path.read_text(encoding="utf-8"))
     formes = [type(noeud).__name__ for noeud in arbre.body]
     assert formes == ["Expr", "ImportFrom", "Raise"], formes
     assert "main()" in ast.unparse(arbre.body[-1])
     for interdit in ("argparse", "logging", "load_config", "run_lifecycle", "if "):
-        assert interdit not in chemin.read_text(encoding="utf-8")
+        assert interdit not in path.read_text(encoding="utf-8")
 
 
 def test_python_m_boilerack_help() -> None:
     """Le second chemin de lancement, exerce dans un vrai processus."""
-    racine = pathlib.Path(boilerack.cli.__file__).parents[2]
+    root = pathlib.Path(boilerack.cli.__file__).parents[2]
     proc = subprocess.run(
         [sys.executable, "-m", "boilerack", "--help"],
         capture_output=True,
         text=True,
         timeout=60,
-        cwd=str(racine),
+        cwd=str(root),
     )
     assert proc.returncode == 0
     assert "--config" in proc.stdout
@@ -381,27 +381,27 @@ def test_python_m_boilerack_help() -> None:
 
 
 def test_python_m_boilerack_config_absent(tmp_path) -> None:
-    racine = pathlib.Path(boilerack.cli.__file__).parents[2]
+    root = pathlib.Path(boilerack.cli.__file__).parents[2]
     proc = subprocess.run(
         [sys.executable, "-m", "boilerack", "--config", str(tmp_path / "nexiste.pas")],
         capture_output=True,
         text=True,
         timeout=60,
-        cwd=str(racine),
+        cwd=str(root),
     )
     assert proc.returncode == CODE_CONFIGURATION
-    assert "configuration invalide" in proc.stderr
+    assert "invalid configuration" in proc.stderr
     assert "Traceback" not in proc.stderr
 
 
 def test_python_m_boilerack_sans_argument() -> None:
-    racine = pathlib.Path(boilerack.cli.__file__).parents[2]
+    root = pathlib.Path(boilerack.cli.__file__).parents[2]
     proc = subprocess.run(
         [sys.executable, "-m", "boilerack"],
         capture_output=True,
         text=True,
         timeout=60,
-        cwd=str(racine),
+        cwd=str(root),
     )
     assert proc.returncode == CODE_CONFIGURATION
 
@@ -409,13 +409,13 @@ def test_python_m_boilerack_sans_argument() -> None:
 def test_le_paquet_importe_est_bien_celui_du_depot() -> None:
     """Garde-fou du test en sous-processus : sinon il pourrait viser un autre
     Boilerack installe ailleurs."""
-    racine = pathlib.Path(boilerack.cli.__file__).parents[2]
+    root = pathlib.Path(boilerack.cli.__file__).parents[2]
     proc = subprocess.run(
         [sys.executable, "-c", "import boilerack.cli as m; print(m.__file__)"],
         capture_output=True,
         text=True,
         timeout=60,
-        cwd=str(racine),
+        cwd=str(root),
     )
     assert proc.returncode == 0
     assert pathlib.Path(proc.stdout.strip()) == pathlib.Path(boilerack.cli.__file__)
@@ -425,8 +425,8 @@ def test_le_script_installe_est_declare() -> None:
     """`[project.scripts]` pointe la meme `main` que `python -m`."""
     import tomllib
 
-    racine = pathlib.Path(boilerack.cli.__file__).parents[2]
-    pyproject = tomllib.loads((racine / "pyproject.toml").read_text(encoding="utf-8"))
+    root = pathlib.Path(boilerack.cli.__file__).parents[2]
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     scripts = pyproject["project"]["scripts"]
     assert scripts == {"boilerack": "boilerack.cli:main"}
 
@@ -439,8 +439,8 @@ def test_le_script_installe_est_declare() -> None:
 def test_aucune_dependance_ajoutee() -> None:
     import tomllib
 
-    racine = pathlib.Path(boilerack.cli.__file__).parents[2]
-    pyproject = tomllib.loads((racine / "pyproject.toml").read_text(encoding="utf-8"))
+    root = pathlib.Path(boilerack.cli.__file__).parents[2]
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     assert pyproject["project"]["dependencies"] == ["paho-mqtt>=2.1,<3"]
     # B1 : `ruff` rejoint l'extra de developpement. La garde reste une egalite
     # STRICTE — c'est elle qui interdit l'ajout silencieux d'une dependance.

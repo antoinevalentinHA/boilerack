@@ -1,14 +1,14 @@
-"""Frontiere de transport vers un demon `vcontrold`.
+"""Transport boundary to a `vcontrold` daemon.
 
-Interface ETROITE : uniquement ce dont le futur bridge aura besoin pour lire et
-ecrire une valeur, et pour distinguer les issues possibles d'une operation.
+A narrow interface: only what the bridge needs to read and write a value, and to
+tell apart the possible outcomes of an operation.
 
-Le transport ignore deliberement MQTT, les ACK, le profil de chaudiere, Home
-Assistant et toute politique de retry. Il ne decide de rien : il rend compte.
+The transport deliberately knows nothing of MQTT, ACKs, the boiler profile, Home
+Assistant or any retry policy. It decides nothing: it reports.
 
-Les issues sont TYPEES par un `enum` et portees par des `dataclass` de resultat.
-Aucune cause n'est absorbee dans un `None` : `None` sur `value` signifie
-seulement « pas de valeur numerique », et le pourquoi est toujours dans `status`.
+Outcomes are typed by an `enum` and carried by result `dataclass`es. No cause is
+swallowed into a `None`: `None` on `value` only means "no numeric value", and
+the reason is always in `status`.
 """
 
 from __future__ import annotations
@@ -20,42 +20,40 @@ from typing import Protocol, runtime_checkable
 
 
 class TransportStatus(Enum):
-    """Issue d'une operation de transport, independante de tout metier."""
+    """Outcome of a transport operation, independent of any business logic."""
 
     OK = "ok"
-    """Lecture ou ecriture reussie au niveau transport."""
+    """Read or write succeeded at transport level."""
 
     DAEMON_UNREACHABLE = "daemon_unreachable"
-    """Le demon `vcontrold` n'est pas joignable."""
+    """The `vcontrold` daemon is not reachable."""
 
     UNKNOWN_COMMAND = "unknown_command"
-    """La commande est inconnue du demon ou refusee par lui."""
+    """The command is unknown to the daemon or refused by it."""
 
     TIMEOUT = "timeout"
-    """Aucune reponse dans le delai imparti."""
+    """No response within the allotted time."""
 
     UNUSABLE_OUTPUT = "unusable_output"
-    """Le demon a repondu, mais la sortie est inexploitable (vide, non numerique)."""
+    """The daemon responded, but the output is unusable (empty, non-numeric)."""
 
     TRANSPORT_ERROR = "transport_error"
-    """Toute autre erreur de transport, non couverte par les cas ci-dessus."""
+    """Any other transport error, not covered by the cases above."""
 
 
 @dataclass(frozen=True)
 class ReadResult:
-    """Resultat d'une lecture.
+    """Outcome of a read.
 
-    Invariant DURCI (C3) : le statut et la valeur ne peuvent jamais se
-    contredire.
+    Hardened invariant (C3): status and value can never contradict each other.
 
-    - `status is OK` implique une `value` presente ET finie (jamais `None`,
-      jamais `NaN`, jamais infinie) : un succes de transport porte toujours un
-      nombre exploitable ;
-    - `status is not OK` implique `value is None` : aucune valeur numerique
-      n'accompagne un echec, et le « pourquoi » reste dans `status`.
+    - `status is OK` implies a `value` that is present and finite (never `None`,
+      `NaN` or infinite): a transport success always carries a usable number;
+    - `status is not OK` implies `value is None`: no numeric value accompanies a
+      failure, and the reason stays in `status`.
 
-    `raw` porte la sortie brute du transport quand elle existe, y compris dans
-    le cas `UNUSABLE_OUTPUT`, pour permettre un diagnostic.
+    `raw` carries the raw transport output when there is one, including in the
+    `UNUSABLE_OUTPUT` case, for diagnosis.
     """
 
     status: TransportStatus
@@ -66,15 +64,15 @@ class ReadResult:
     def __post_init__(self) -> None:
         if self.status is TransportStatus.OK:
             if self.value is None:
-                raise ValueError("ReadResult OK exige une value non nulle.")
+                raise ValueError("an OK ReadResult requires a non-None value.")
             if not math.isfinite(self.value):
                 raise ValueError(
-                    f"ReadResult OK exige une value finie : {self.value!r}"
+                    f"an OK ReadResult requires a finite value: {self.value!r}"
                 )
         elif self.value is not None:
             raise ValueError(
-                f"ReadResult non-OK ({self.status.value}) exige value is None, "
-                f"recu {self.value!r}"
+                f"a non-OK ReadResult ({self.status.value}) requires value is None, "
+                f"got {self.value!r}"
             )
 
     @property
@@ -84,54 +82,54 @@ class ReadResult:
 
 @dataclass(frozen=True)
 class WriteObservation:
-    """Signature BRUTE d'une invocation d'ecriture, rendue a l'appelant.
+    """Raw signature of a write invocation, returned to the caller.
 
-    POURQUOI CE PORTEUR EXISTE
-        `g2-observabilite-preuve.md` rouvre l'obligation 11 de W4-A §18. W4-B
-        avait tranche « `detail` suffit » parce que le seul besoin de sortie
-        INTEGRALE, la capture de W4-C, etait satisfait HORS du code : l'exploitant
-        lancait `vclient` lui-meme. `G.2` inverse ce modele — c'est Boilerack qui
-        lance —, et l'exploitant n'a plus acces aux octets. Le besoin est donc
-        revenu, avec un consommateur : `G.2` §16, item 4.
+    Why this carrier exists
+        `g2-observabilite-preuve.md` reopens obligation 11 of W4-A §18. W4-B had
+        settled that "`detail` is enough" because the only need for the full
+        output, the W4-C capture, was met outside the code: the operator ran
+        `vclient` directly. `G.2` reverses this model: Boilerack does the
+        launching, and the operator no longer has access to the bytes. The need
+        is therefore back, with a consumer: `G.2` §16, item 4.
 
-    CE N'EST PAS UNE ENTREE DE DECISION
-        Le coeur transactionnel MUST NOT fonder le moindre comportement sur cette
-        observation, et MUST NOT modifier la signature de `VClient.write` pour la
-        recuperer. C'est la forme exacte de la clause W1 §11.4 sur `submit`. La
-        confirmation metier reste une RELECTURE SEPAREE, et W4-C §16.4 interdit
-        deja d'interpreter le champ `value` d'une reponse d'ecriture.
+    It is not a decision input
+        The transactional core MUST NOT base any behaviour on this observation,
+        and MUST NOT change the signature of `VClient.write` to retrieve it.
+        This mirrors the W1 §11.4 clause on `submit`. Business confirmation
+        remains a separate read-back, and W4-C §16.4 already forbids
+        interpreting the `value` field of a write response.
 
-    A QUI ELLE EST REMISE — OBS §5.1, amende
-        L'observation est rendue a l'APPELANT IMMEDIAT et, SI ET SEULEMENT SI un
-        puits de preuve est injecte au titre de l'exception bornee de W4-A §17,
-        REMISE A CE PUITS. A personne d'autre.
+    Who receives it (OBS §5.1, amended)
+        The observation is returned to the immediate caller and, if and only if
+        an evidence sink is injected under the bounded exception of W4-A §17,
+        handed to that sink. To no one else.
 
-        Sans puits injecte — cas de toute exploitation ordinaire — elle voyage
-        dans la valeur de retour et disparait avec elle.
+        Without an injected sink, as in any ordinary operation, it travels in the
+        return value and disappears with it.
 
-    NI RETENTION, NI PUBLICATION
-        Personne ne la conserve, PAS MEME LE PUITS : W4-A §14 pose l'adaptateur
-        « sans etat au-dela de sa configuration », et le puits ecrit et oublie.
-        Elle n'est publiee sur AUCUN topic MQTT, sous aucune forme, ni entiere
-        ni extraite. Elle ne cree ni metrique ni compteur.
+    Neither retained nor published
+        Nobody keeps it, not even the sink: W4-A §14 defines the adapter as
+        "stateless beyond its configuration", and the sink writes and forgets.
+        It is published on no MQTT topic, in any form, neither whole nor in
+        part. It creates no metric and no counter.
 
-    FICHIER : SEULEMENT SOUS L'EXCEPTION BORNEE
-        W4-A §17 interdit a l'adaptateur de creer un systeme d'observabilite
-        nouveau, fichier compris. Son EXCEPTION BORNEE admet qu'un puits injecte
-        depose cette observation dans les fichiers de preuve d'une campagne :
-        opt-in, inerte par defaut, hors de l'adaptateur, ecriture seulement, et
-        sans effet sur un verdict. HORS CAMPAGNE, l'interdiction demeure
-        entiere : sans puits, aucun fichier n'existe.
+    File: only under the bounded exception
+        W4-A §17 forbids the adapter from creating a new observability system,
+        files included. Its bounded exception allows an injected sink to store
+        this observation in a campaign's evidence files: opt-in, inert by
+        default, outside the adapter, write-only, and with no effect on a
+        verdict. Outside a campaign the prohibition stands in full: without a
+        sink, no file exists.
 
-    JAMAIS JOURNALISEE INTEGRALEMENT
-        W4-A §17 n'admet `stdout` et `stderr` au journal que BORNES. `detail`
-        continue de les borner ; ce porteur ne passe pas par le journal.
+    Never logged in full
+        W4-A §17 admits `stdout` and `stderr` in the log only when truncated.
+        `detail` still truncates them; this carrier does not go through the log.
 
-    - `args` : la ligne d'invocation REELLE, telle qu'executee ;
-    - `stdout` / `stderr` : octets bruts, INTEGRAUX et SEPARES, jamais fusionnes ;
-    - `returncode` : code retour, ou `None` si le processus n'a pas conclu ;
-    - `duration_s` : duree mesuree autour de la SEULE invocation, par
-      `clock.monotonic()`. INDICATIVE : W4-C §10 maintient sa reserve d'horloge.
+    - `args`: the actual invocation line, as executed;
+    - `stdout` / `stderr`: raw bytes, complete and separate, never merged;
+    - `returncode`: return code, or `None` if the process did not complete;
+    - `duration_s`: duration measured around the invocation alone, using
+      `clock.monotonic()`. Indicative: W4-C §10 maintains its clock reservation.
     """
 
     args: tuple[str, ...]
@@ -143,58 +141,56 @@ class WriteObservation:
 
 @runtime_checkable
 class EvidenceSink(Protocol):
-    """Puits de PREUVE : recoit la signature brute d'une ecriture, et l'oublie.
+    """Evidence sink: receives the raw signature of a write, and forgets it.
 
-    Port de sortie de l'adaptateur d'ecriture, au titre de l'exception bornee
-    de W4-A §17. Il est TOUJOURS optionnel : sans puits injecte, aucun appel
-    n'a lieu et aucun fichier n'existe.
+    Output port of the write adapter, under the bounded exception of W4-A §17.
+    Always optional: without an injected sink, no call takes place and no file
+    exists.
 
-    CE N'EST PAS UN CHEMIN DE DECISION
-        `record` ne rend rien, et l'adaptateur n'attend rien de lui. Aucun
-        verdict, aucun `ACK`, aucune duree mesuree ne depend de ce qu'il fait
-        ni du temps qu'il y met.
+    It is not a decision path
+        `record` returns nothing, and the adapter expects nothing from it. No
+        verdict, no `ACK` and no measured duration depends on what it does or on
+        how long it takes.
 
-    IL PEUT LEVER
-        L'adaptateur intercepte et journalise borne. Un puits en echec ne
-        change aucune issue : l'absence de fichier vaut constat.
+    It may raise
+        The adapter catches the exception and logs it, truncated. A failing sink
+        changes no outcome: the missing file is the evidence of the failure.
 
-    CE QU'IL NE FAIT PAS
-        Il ne publie sur aucun topic, ne retient aucune observation, et n'est
-        jamais cable sur le chemin de LECTURE.
+    What it does not do
+        It publishes on no topic, retains no observation, and is never wired into
+        the read path.
     """
 
     def record(self, observation: WriteObservation) -> None:
-        """Consigne `observation`. Ne rend rien, et rien n'attend son retour."""
+        """Record `observation`. Returns nothing, and nothing awaits its return."""
 
 
 @dataclass(frozen=True)
 class WriteResult:
-    """Resultat d'une ecriture au niveau transport.
+    """Outcome of a write at transport level.
 
-    « Ecriture reussie au niveau transport » signifie que le demon a accepte la
-    commande, PAS que la chaudiere a confirme la valeur par relecture : cette
-    confirmation releve du coeur, en C3, pas du transport.
+    "Write succeeded at transport level" means that the daemon accepted the
+    command, not that the boiler confirmed the value by read-back: that
+    confirmation belongs to the core, not to the transport.
 
-    `observation` porte la signature brute de l'invocation. Voir
-    `WriteObservation` : ce champ est une TRACE, jamais une entree de decision.
-    La taxonomie `TransportStatus` n'est pas touchee — obligation 21 de
-    W4-A §18.
+    `observation` carries the raw signature of the invocation. See
+    `WriteObservation`: this field is a trace, never a decision input. The
+    `TransportStatus` taxonomy is untouched (obligation 21 of W4-A §18).
 
-    QUAND ELLE EST PRESENTE, ET QUAND ELLE NE L'EST PAS
-        Le critere est l'INVOCATION TENTEE, non le processus effectivement ne.
+    When it is present, and when it is not
+        The criterion is the invocation attempted, not whether a process was
+        actually created.
 
-        - **presente** des lors que le lanceur a ete appele — y compris quand le
-          lancement a ECHOUE (`launch_failed`), cas ou aucun processus n'existe
-          mais ou la tentative, elle, a bien eu lieu : la ligne d'arguments et la
-          duree en temoignent, et c'est precisement ce qu'une preuve doit
-          consigner ;
-        - **`None`** dans le seul cas ou le lanceur n'a JAMAIS ete appele : la
-          ligne d'invocation n'a pas pu etre fabriquee (`UnrenderableValue`, ou
-          une entree que la fabrique n'a pas su qualifier). Il n'y a alors rien a
-          observer, et on ne l'invente pas.
+        - **present** as soon as the runner has been called, including when the
+          launch failed (`launch_failed`): no process exists in that case, but
+          the attempt did take place, as the argument line and the duration
+          testify, and that is precisely what evidence must record;
+        - **`None`** only when the runner was never called: the invocation line
+          could not be built (`UnrenderableValue`, or an input the builder could
+          not qualify). There is then nothing to observe, and nothing is made up.
 
-        Un nom de commande invalide leve avant tout : il ne produit aucun
-        `WriteResult`, donc aucune observation.
+        An invalid command name raises before anything else: it produces no
+        `WriteResult`, hence no observation.
     """
 
     status: TransportStatus
@@ -208,10 +204,10 @@ class WriteResult:
 
 @runtime_checkable
 class VClient(Protocol):
-    """Transport minimal : lire une valeur, ecrire une valeur.
+    """Minimal transport: read a value, write a value.
 
-    Les noms de commandes sont des chaines opaques pour le transport. Aucun
-    datapoint de production n'est cable ici.
+    Command names are opaque strings to the transport. No production datapoint
+    is wired in here.
     """
 
     def read(self, command: str) -> ReadResult:

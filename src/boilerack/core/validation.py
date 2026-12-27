@@ -1,33 +1,31 @@
-"""Validation generique pilotee par le profil.
+"""Generic, profile-driven validation.
 
-Applique, dans un ORDRE explicite et teste, les etapes de validation d'une
-commande. La premiere cause rencontree emporte le verdict : il n'y a pas de
-cumul de raisons.
+Applies the validation steps of a command in an explicit, tested order. The
+first cause found decides the verdict: reasons do not accumulate.
 
-Ordre (cf. doctrine C3) :
+Order (see the C3 doctrine):
 
-1. forme du payload (structure, UUID, dates aware, valeur numerique finie) ;
-2. type (booleen refuse, non nombre refuse) ;
-3. finitude (`NaN` / `Inf` refuses) ;
-4. borne (`min` <= value <= `max`) ;
-5. pas (value sur la grille definie par `step`) ;
-6. expiration (`now >= expires_at`).
+1. payload form (structure, UUID, aware dates, finite numeric value);
+2. type (booleans and non-numbers refused);
+3. finiteness (`NaN` / `Inf` refused);
+4. bounds (`min` <= value <= `max`);
+5. step (value on the grid defined by `step`);
+6. expiry (`now >= expires_at`).
 
-Les etapes 1 a 3 sont portees par `boilerack.core.command.parse_command`. Les
-etapes 4 a 6 sont pilotees par le profil. La resolution du role (role inconnu,
-role en lecture seule) precede les bornes : sans surface d'ecriture, borne et
-pas n'ont pas de sens.
+Steps 1 to 3 are carried out by `boilerack.core.command.parse_command`. Steps 4
+to 6 are driven by the profile. Role resolution (unknown role, read-only role)
+precedes the bounds: without a write surface, bounds and step are meaningless.
 
-Doctrine RATIFIEE :
+Ratified doctrine:
 
-- REJECT, jamais clamp : une valeur hors borne ou hors pas est rejetee, jamais
-  ramenee dans la plage ni arrondie ;
-- normalisation de REPRESENTATION seulement : `20.0` peut representer l'entier
-  `20` ; `20.4` n'est jamais arrondi et, hors grille, est rejete ;
-- la comparaison de pas est ROBUSTE (pas de modulo flottant naif).
+- reject, never clamp: an out-of-range or off-step value is rejected, never
+  brought back into range nor rounded;
+- normalisation of representation only: `20.0` may represent the integer `20`;
+  `20.4` is never rounded and, when off-grid, is rejected;
+- the step comparison is robust (no naive floating-point modulo).
 
-Priorite borne / pas : la borne (etape 4) est verifiee AVANT le pas (etape 5).
-Une valeur a la fois hors borne et hors pas est donc rejetee pour hors borne.
+Bounds before step: bounds (step 4) are checked before the step (step 5), so a
+value that is both out of range and off-step is rejected as out of range.
 """
 
 from __future__ import annotations
@@ -40,19 +38,19 @@ from boilerack.core.ack import Reason
 from boilerack.core.command import Command, CommandFormError, parse_command
 from boilerack.core.profile import CommandSpec, Profile, ValueType
 
-# Tolerance de comparaison pour la grille de pas. Absolue et relative, pour
-# absorber les artefacts de representation flottante SANS jamais accepter une
-# valeur reellement hors grille (ex. 20.4 avec un pas de 0.5).
+# Comparison tolerance for the step grid. Absolute and relative, to absorb
+# floating-point representation artefacts without ever accepting a value that is
+# really off-grid (e.g. 20.4 with a step of 0.5).
 _GRID_ABS_TOL = 1e-9
 _GRID_REL_TOL = 1e-9
 
 
 @dataclass(frozen=True)
 class ValidatedCommand:
-    """Commande admise, resolue contre le profil.
+    """Admitted command, resolved against the profile.
 
-    `target` est la valeur NORMALISEE a ecrire puis a confirmer : `int` pour un
-    role entier (ex. `20.0` -> `20`), `float` pour un role flottant.
+    `target` is the normalised value to write and then confirm: `int` for an
+    integer role (e.g. `20.0` -> `20`), `float` for a float role.
     """
 
     command: Command
@@ -62,17 +60,17 @@ class ValidatedCommand:
 
 @dataclass(frozen=True)
 class Rejection:
-    """Rejet de validation, porteur d'une raison typee et d'un detail."""
+    """Validation rejection carrying a typed reason and a detail."""
 
     reason: Reason
     detail: str = ""
 
 
 def _on_grid(value: float, minimum: float, step: float) -> bool:
-    """Vrai si `value` appartient a la grille `minimum + k*step` (k entier >= 0).
+    """Return true if `value` is on the grid `minimum + k*step` (integer k >= 0).
 
-    Utilise l'indice de grille le plus proche puis une comparaison robuste, au
-    lieu d'un modulo flottant naif qui echouerait sur des valeurs comme 20.4.
+    Uses the nearest grid index and a robust comparison, instead of a naive
+    floating-point modulo, which would fail on values such as 20.4.
     """
     index = round((value - minimum) / step)
     reconstructed = minimum + index * step
@@ -83,61 +81,61 @@ def _on_grid(value: float, minimum: float, step: float) -> bool:
 
 def _normalize_target(value: float, spec: CommandSpec) -> int | float:
     if spec.type is ValueType.INTEGER:
-        # `value` est deja sur la grille entiere (verifie par le pas) : la
-        # conversion est exacte, sans arrondi silencieux d'une valeur hors grille.
+        # `value` is already on the integer grid (checked by the step): the
+        # conversion is exact, with no silent rounding of an off-grid value.
         return int(round(value))
     return float(value)
 
 
 def validate(payload: bytes, profile: Profile, now: datetime) -> ValidatedCommand | Rejection:
-    """Valide une commande brute contre un profil, a l'instant `now`.
+    """Validate a raw command against a profile, at instant `now`.
 
-    Renvoie `ValidatedCommand` si admise, `Rejection` sinon. Ne leve jamais pour
-    une entree simplement invalide : les erreurs de forme sont converties en
-    `Rejection` typees.
+    Returns a `ValidatedCommand` if admitted, a `Rejection` otherwise. Never
+    raises for merely invalid input: form errors are converted into typed
+    `Rejection`s.
     """
-    # Etapes 1-3 : forme, type, finitude.
+    # Steps 1-3: form, type, finiteness.
     try:
         command = parse_command(payload)
     except CommandFormError as exc:
         return Rejection(exc.reason, exc.detail)
 
-    # Resolution du role (avant bornes/pas : pas de surface -> pas de sens).
+    # Role resolution (before bounds/step: meaningless without a surface).
     spec = profile.get(command.role)
     if spec is None:
-        # Charge utile bien formee mais role sans surface d'ecriture (absent du
-        # profil) : `unsupported_role`, jamais `invalid_payload`.
+        # Well-formed payload but role without a write surface (absent from the
+        # profile): `unsupported_role`, never `invalid_payload`.
         return Rejection(
-            Reason.UNSUPPORTED_ROLE, f"role inconnu du profil : {command.role!r}"
+            Reason.UNSUPPORTED_ROLE, f"role unknown to the profile: {command.role!r}"
         )
     if not spec.writable:
-        # Meme raison pour un role present mais en LECTURE SEULE ; le `detail`
-        # distingue les deux cas. Une seule raison, pas deux.
+        # Same reason for a role that is present but read-only; `detail` tells the
+        # two cases apart. One reason, not two.
         return Rejection(
             Reason.UNSUPPORTED_ROLE,
-            f"role en lecture seule, aucune surface d'ecriture : {command.role!r}",
+            f"read-only role, no write surface: {command.role!r}",
         )
 
     value = float(command.value)
 
-    # Etape 4 : borne (inclusive).
+    # Step 4: bounds (inclusive).
     if value < spec.min or value > spec.max:
         return Rejection(
             Reason.INVALID_VALUE_OUT_OF_RANGE,
-            f"value {command.value!r} hors [{spec.min}, {spec.max}]",
+            f"value {command.value!r} outside [{spec.min}, {spec.max}]",
         )
 
-    # Etape 5 : pas (grille). Jamais d'arrondi de la valeur : hors grille = rejet.
+    # Step 5: step (grid). The value is never rounded: off-grid = rejection.
     if not _on_grid(value, spec.min, spec.step):
         return Rejection(
             Reason.INVALID_STEP,
-            f"value {command.value!r} hors grille (min={spec.min}, step={spec.step})",
+            f"value {command.value!r} off grid (min={spec.min}, step={spec.step})",
         )
 
-    # Etape 6 : expiration.
+    # Step 6: expiry.
     if now >= command.expires_at:
         return Rejection(
-            Reason.EXPIRED, f"commande expiree : now={now} >= {command.expires_at}"
+            Reason.EXPIRED, f"command expired: now={now} >= {command.expires_at}"
         )
 
     return ValidatedCommand(

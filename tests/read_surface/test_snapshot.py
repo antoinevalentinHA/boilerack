@@ -91,8 +91,8 @@ def test_aucune_valeur_scalaire_dans_le_snapshot() -> None:
     """L'instantane decrit l'ETAT DE LECTURE ; la valeur vit sur son topic."""
     c = _clock()
     snap = build_snapshot(_apres_succes(c), V1_MEASUREMENTS, c)
-    brut = snapshot_to_json(snap).decode("utf-8")
-    assert "value" not in brut.replace("has_value", "")
+    rows = snapshot_to_json(snap).decode("utf-8")
+    assert "value" not in rows.replace("has_value", "")
 
 
 def test_schema_vaut_un() -> None:
@@ -118,12 +118,12 @@ def test_spec_absente_de_l_etat_refusee() -> None:
     inconnue = MeasurementSpec(
         role="inconnue", read="getX", suffix="telemetry/x", period_s=10, fresh_max_s=30
     )
-    with pytest.raises(ValueError, match="absent de l'etat"):
+    with pytest.raises(ValueError, match="missing from the state"):
         build_snapshot(_initial(), [inconnue], _clock())
 
 
 def test_spec_repetee_refusee() -> None:
-    with pytest.raises(ValueError, match="repete"):
+    with pytest.raises(ValueError, match="role repeated"):
         build_snapshot(_initial(), [_SUPPLY, _SUPPLY], _clock())
 
 
@@ -240,9 +240,9 @@ def test_seuil_propre_a_chaque_mesure() -> None:
     for role in ("supply_temperature", "dhw_setpoint"):
         st = record_result(st, role, TransportStatus.OK, c)
     c.advance(120)
-    mesures = build_snapshot(st, V1_MEASUREMENTS, c)["measurements"]
-    assert mesures["supply_temperature"]["fresh"] is False
-    assert mesures["dhw_setpoint"]["fresh"] is True
+    measured = build_snapshot(st, V1_MEASUREMENTS, c)["measurements"]
+    assert measured["supply_temperature"]["fresh"] is False
+    assert measured["dhw_setpoint"]["fresh"] is True
 
 
 def test_horloge_murale_deplacee_sans_effet_sur_l_age() -> None:
@@ -271,7 +271,7 @@ def test_monotone_recule_refuse() -> None:
     c = _clock()
     st = _apres_succes(c)
     recule = _HorlogeDissociee(_DEBUT, 900.0)
-    with pytest.raises(ValueError, match="recule"):
+    with pytest.raises(ValueError, match="went backwards"):
         build_snapshot(st, V1_MEASUREMENTS, recule)  # type: ignore[arg-type]
 
 
@@ -282,7 +282,7 @@ def test_monotone_non_fini_refuse(mono: float) -> None:
 
 
 def test_monotone_non_numerique_refuse() -> None:
-    with pytest.raises(ValueError, match="numerique"):
+    with pytest.raises(ValueError, match="must be numeric"):
         build_snapshot(_initial(), V1_MEASUREMENTS, _HorlogeDissociee(_DEBUT, "1000"))  # type: ignore[arg-type]
 
 
@@ -306,20 +306,20 @@ def test_ts_converti_depuis_un_autre_fuseau() -> None:
 
 def test_horloge_murale_naive_refusee() -> None:
     naive = _HorlogeDissociee(datetime(2026, 8, 2, 20, 0, 0), 1000.0)
-    with pytest.raises(ValueError, match="fuseau horaire"):
+    with pytest.raises(ValueError, match="time zone"):
         build_snapshot(_initial(), V1_MEASUREMENTS, naive)  # type: ignore[arg-type]
 
 
 def test_horloge_murale_non_datetime_refusee() -> None:
-    with pytest.raises(ValueError, match="instant attendu"):
+    with pytest.raises(ValueError, match="expected an instant"):
         build_snapshot(_initial(), V1_MEASUREMENTS, _HorlogeDissociee("2026", 1000.0))  # type: ignore[arg-type]
 
 
 def test_aucune_horloge_monotone_exposee() -> None:
     """§6.4 : « Une horloge monotone **MUST NOT** etre exposee »."""
     c = _clock(monotonic_start=123456.75)
-    brut = snapshot_to_json(build_snapshot(_apres_succes(c), V1_MEASUREMENTS, c))
-    assert b"123456" not in brut
+    rows = snapshot_to_json(build_snapshot(_apres_succes(c), V1_MEASUREMENTS, c))
+    assert b"123456" not in rows
 
 
 # ---------------------------------------------------------------------------
@@ -447,14 +447,14 @@ def test_ts_a_jour_a_chaque_construction() -> None:
 
 
 def test_json_en_octets_utf8() -> None:
-    brut = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
-    assert isinstance(brut, bytes)
-    assert json.loads(brut.decode("utf-8"))["schema"] == 1
+    rows = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
+    assert isinstance(rows, bytes)
+    assert json.loads(rows.decode("utf-8"))["schema"] == 1
 
 
 def test_json_compact() -> None:
-    brut = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
-    assert b", " not in brut and b": " not in brut
+    rows = snapshot_to_json(build_snapshot(_initial(), V1_MEASUREMENTS, _clock()))
+    assert b", " not in rows and b": " not in rows
 
 
 def test_json_deterministe_et_trie() -> None:

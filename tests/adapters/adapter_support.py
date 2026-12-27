@@ -130,8 +130,8 @@ class FakePahoClient:
                     "verrou_libre": libre,
                     # L'intention est-elle DEJA enregistree quand la
                     # transmission survient ? C'est la preuve de l'ordre.
-                    "deja_enregistre": topic in self.adaptateur._souscriptions,
-                    "registre": dict(self.adaptateur._souscriptions),
+                    "deja_enregistre": topic in self.adaptateur._subscription_registry,
+                    "registre": dict(self.adaptateur._subscription_registry),
                 }
             )
         if topic in self.echec_subscribe:

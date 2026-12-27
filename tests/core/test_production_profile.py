@@ -243,36 +243,36 @@ def test_aucune_donnee_de_site_dans_le_module() -> None:
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("valeur", [-13, 0, 2, 40])
-def test_une_valeur_du_domaine_est_admise(valeur: int) -> None:
-    resultat = validate(
-        payload(rid(1), "heating_curve_shift", valeur),
+@pytest.mark.parametrize("value", [-13, 0, 2, 40])
+def test_une_valeur_du_domaine_est_admise(value: int) -> None:
+    outcome = validate(
+        payload(rid(1), "heating_curve_shift", value),
         build_production_profile(),
         START,
     )
-    assert getattr(resultat, "reason", None) is None
-    assert resultat.target == valeur
-    assert isinstance(resultat.target, int)
+    assert getattr(outcome, "reason", None) is None
+    assert outcome.target == value
+    assert isinstance(outcome.target, int)
 
 
-@pytest.mark.parametrize("valeur", [-14, 41])
-def test_une_valeur_hors_bornes_est_rejetee(valeur: int) -> None:
-    resultat = validate(
-        payload(rid(1), "heating_curve_shift", valeur),
+@pytest.mark.parametrize("value", [-14, 41])
+def test_une_valeur_hors_bornes_est_rejetee(value: int) -> None:
+    outcome = validate(
+        payload(rid(1), "heating_curve_shift", value),
         build_production_profile(),
         START,
     )
-    assert resultat.reason.value == "invalid_value_out_of_range"
+    assert outcome.reason.value == "invalid_value_out_of_range"
 
 
 def test_une_valeur_hors_grille_est_rejetee_sans_arrondi() -> None:
     """Le pas est 1 : `2.5` est refuse, jamais arrondi silencieusement."""
-    resultat = validate(
+    outcome = validate(
         payload(rid(1), "heating_curve_shift", 2.5),
         build_production_profile(),
         START,
     )
-    assert resultat.reason.value == "invalid_step"
+    assert outcome.reason.value == "invalid_step"
 
 
 def test_un_role_inconnu_du_profil_est_rejete() -> None:
@@ -281,12 +281,12 @@ def test_un_role_inconnu_du_profil_est_rejete() -> None:
     Le role temoin est une grandeur que le pont historique NE publie ni n'ecrit :
     la temperature de depart, qui est une mesure et non une consigne.
     """
-    resultat = validate(
+    outcome = validate(
         payload(rid(1), "supply_temperature", 30.0),
         build_production_profile(),
         START,
     )
-    assert resultat.reason.value == "unsupported_role"
+    assert outcome.reason.value == "unsupported_role"
 
 
 def test_la_pente_est_acceptee_sur_sa_grille_et_rejetee_hors_grille() -> None:
@@ -315,13 +315,13 @@ def test_l_ecs_est_bornee_et_ne_descend_pas_sous_dix() -> None:
 
     profile = build_production_profile()
 
-    for valeur in (10, 60):
-        admise = validate(payload(rid(5), "dhw_setpoint", valeur), profile, START)
+    for value in (10, 60):
+        admise = validate(payload(rid(5), "dhw_setpoint", value), profile, START)
         assert isinstance(admise, ValidatedCommand)
-        assert admise.target == valeur
+        assert admise.target == value
 
-    for valeur in (9, 61):
-        refusee = validate(payload(rid(6), "dhw_setpoint", valeur), profile, START)
+    for value in (9, 61):
+        refusee = validate(payload(rid(6), "dhw_setpoint", value), profile, START)
         assert not isinstance(refusee, ValidatedCommand)
 
 
@@ -331,12 +331,12 @@ def test_la_consigne_chauffage_est_bornee() -> None:
 
     profile = build_production_profile()
 
-    for valeur in (5, 30):
-        admise = validate(payload(rid(7), "heating_setpoint", valeur), profile, START)
+    for value in (5, 30):
+        admise = validate(payload(rid(7), "heating_setpoint", value), profile, START)
         assert isinstance(admise, ValidatedCommand)
 
-    for valeur in (4, 31):
-        refusee = validate(payload(rid(8), "heating_setpoint", valeur), profile, START)
+    for value in (4, 31):
+        refusee = validate(payload(rid(8), "heating_setpoint", value), profile, START)
         assert not isinstance(refusee, ValidatedCommand)
 
 
@@ -377,17 +377,17 @@ def test_le_profil_de_production_n_est_construit_que_par_lifecycle() -> None:
     `tests/test_lifecycle.py::test_le_cycle_de_vie_*_fabrique_si_l_autorite_est_*`,
     fermee puis ouverte.
     """
-    racine = pathlib.Path(__file__).resolve().parents[2] / "src" / "boilerack"
-    modules = [f for f in racine.rglob("*.py") if "__pycache__" not in f.parts]
+    root = pathlib.Path(__file__).resolve().parents[2] / "src" / "boilerack"
+    modules = [f for f in root.rglob("*.py") if "__pycache__" not in f.parts]
     assert any(f.name == "__init__.py" for f in modules), "les paquets sont balayes"
 
     appelants = []
-    for fichier in modules:
-        for noeud in ast.walk(ast.parse(fichier.read_text(encoding="utf-8"))):
+    for file in modules:
+        for noeud in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if (
                 isinstance(noeud, ast.Call)
                 and isinstance(noeud.func, ast.Name)
                 and noeud.func.id == "build_production_profile"
             ):
-                appelants.append(fichier.relative_to(racine).as_posix())
+                appelants.append(file.relative_to(root).as_posix())
     assert sorted(appelants) == ["lifecycle.py"]

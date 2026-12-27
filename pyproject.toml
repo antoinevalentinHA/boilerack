@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "boilerack"
-description = "Pont MQTT transactionnel pour chaudieres Viessmann via vcontrold"
+description = "MQTT bridge for Viessmann boilers over vcontrold, with confirmed commands"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
@@ -12,37 +12,37 @@ authors = [{ name = "Antoine Valentin" }]
 keywords = ["mqtt", "vcontrold", "viessmann", "optolink", "home-assistant", "boiler"]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Environment :: No Input/Output (Daemon)",
+    "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Home Automation",
 ]
 
-# Source unique de version : src/boilerack/__init__.py (voir [tool.hatch.version]).
+# Single source of the version: src/boilerack/__init__.py (see [tool.hatch.version]).
 dynamic = ["version"]
 
-# Premiere et seule dependance d'execution (lot C4) : le client MQTT Paho v2,
-# requis par l'adaptateur MQTT reel `boilerack.adapters.mqtt_paho`. Licence
-# `EPL-2.0 OR BSD-3-Clause` (permissive, compatible MIT), pur-Python, supporte
-# Python >= 3.7 (donc 3.11 / 3.12 / 3.13). API callbacks `VERSION2`.
-# L'adaptateur `vclient` n'ajoute aucune dependance : il s'appuie sur la
-# bibliotheque standard (`subprocess`).
+# The only runtime dependency (lot C4): the Paho v2 MQTT client, used by
+# `boilerack.adapters.mqtt_paho`. License `EPL-2.0 OR BSD-3-Clause`, pure Python.
+# The `vclient` adapter relies on the standard library alone.
 dependencies = ["paho-mqtt>=2.1,<3"]
 
 [project.optional-dependencies]
-# Outils de test et de qualite uniquement. Strictement separes des dependances
-# d'execution.
+# Test and quality tools only, strictly separate from runtime dependencies.
 dev = ["mypy>=2.3", "pytest>=8", "ruff>=0.16"]
 
-# Commande installee (lot C10). `python -m boilerack` reste equivalent : les
-# deux chemins appellent la meme fonction, et `__main__.py` ne porte aucune
-# logique propre. Aucune dependance n'est ajoutee.
+# Installed command (lot C10); `python -m boilerack` calls the same function.
 [project.scripts]
 boilerack = "boilerack.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/antoinevalentinHA/boilerack"
+Documentation = "https://github.com/antoinevalentinHA/boilerack#documentation"
+Changelog = "https://github.com/antoinevalentinHA/boilerack/blob/main/CHANGELOG.md"
+Issues = "https://github.com/antoinevalentinHA/boilerack/issues"
 
 [tool.hatch.version]
 path = "src/boilerack/__init__.py"
@@ -50,52 +50,24 @@ path = "src/boilerack/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/boilerack"]
 
-# Lot B1 : verification statique, jeu MINIMAL et perimetre RESTREINT.
-#
-# PERIMETRE
-#     `src` et `tests`. Le second est le pas B2, DECIDE et applique : les deux
-#     perimetres partagent cette configuration, et la CI les verifie l'un apres
-#     l'autre en deux etapes distinctes.
-#
-# JEU DE REGLES
-#     Declare explicitement, et non herite du defaut de l'outil : ce que `ruff`
-#     applique de lui-meme varie d'une version a l'autre, et deborde largement
-#     ce qui est retenu ici. Voir docs/design/outillage-qualite-cadrage.md §3.1.
-#
-# EXCLUSION
-#     `_legacy/primitives.py` porte une copie litterale du pont historique,
-#     defauts compris, et sa docstring interdit de l'"ameliorer". Le linter y
-#     releverait quatre `F541` et une `E501` : l'exclure n'est pas un confort,
-#     c'est une condition de compatibilite avec ce que le module prescrit.
+# Static checks on `src` and `tests`. The rule set is explicit because ruff's
+# defaults vary between versions (docs/design/outillage-qualite-cadrage.md §3.1).
+# `_legacy/primitives.py` is excluded: it is a literal copy of the original
+# bridge, defects included, and must not be "improved".
 [tool.ruff]
 line-length = 100
 src = ["src"]
 extend-exclude = ["src/boilerack/_legacy/primitives.py"]
-# Sans ce drapeau, l'exclusion ne s'applique pas a un chemin passe explicitement
-# en argument : `ruff check src` respecterait l'exclusion, `ruff check <fichier>`
-# ne la respecterait pas. La garantie doit tenir dans les deux cas.
+# Applies the exclusion to paths passed explicitly on the command line as well.
 force-exclude = true
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "E501"]
 
-# Lot C1 : verification de types, reglage PAR DEFAUT.
-#
-# PERIMETRE
-#     `src/boilerack` en entier, `_legacy` COMPRIS. L'exclusion retenue pour le
-#     linter n'a pas lieu d'etre ici : mesure faite, `_legacy` ne produit
-#     AUCUNE erreur de type. Voir docs/design/outillage-qualite-cadrage.md §4.5.
-#
-# NIVEAU
-#     `strict`. C'est le pas C2, DECIDE et execute : mesure avant execution,
-#     15 erreurs sur 7 fichiers -- et non les 22 annoncees par le cadrage, les
-#     corrections de C1 en ayant efface sept au passage. Aucune n'a demande de
-#     changement semantique.
-#
-# VERSION CIBLE
-#     `3.11`, plancher declare par `requires-python` et plus basse version que
-#     la CI execute. Verifier contre le plancher evite qu'une construction
-#     valide seulement sur une version plus recente passe inapercue.
+# Type checking in `strict` mode on all of `src/boilerack`, `_legacy` included: it
+# produces no type error (docs/design/outillage-qualite-cadrage.md §4.5). The
+# target is the lowest supported version, so that constructs valid only on a newer
+# one are caught.
 [tool.mypy]
 python_version = "3.11"
 files = ["src/boilerack"]
@@ -105,8 +77,8 @@ strict = true
 addopts = "--strict-markers"
 testpaths = ["tests"]
 markers = [
-    "reference: comportement eprouve, a conserver dans le produit final",
-    "accident: comportement actuel non souhaite, caracterise sans etre normatif",
-    "divergence_ratified: comportement qui devra changer selon D-1 a D-10",
-    "unknown: comportement non demontre ou dependant d'un effet externe",
+    "reference: proven behaviour, to be kept in the final product",
+    "accident: current undesired behaviour, characterised without being normative",
+    "divergence_ratified: behaviour that must change according to D-1 to D-10",
+    "unknown: behaviour not demonstrated or dependent on an external effect",
 ]

@@ -1,6 +1,3 @@
-"""boilerack — pont MQTT transactionnel pour chaudieres Viessmann via vcontrold.
+"""boilerack: transactional MQTT bridge for Viessmann boilers via vcontrold."""
 
-Squelette C0 : ce paquet ne contient aucune logique.
-"""
-
-__version__ = "0.0.0"
+__version__ = "0.1.0"

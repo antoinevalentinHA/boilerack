@@ -1,0 +1,24 @@
+name: Bug report
+description: Boilerack does not behave as documented.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: {required: true}
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Does it also happen with the simulator (`examples/simulator/vclient`)?
+  - type: textarea
+    id: log
+    attributes:
+      label: Log and configuration
+      description: "`journalctl -u boilerack -n 100` and boilerack.toml. Remove passwords and addresses."
+      render: text
+  - type: input
+    id: versions
+    attributes: {label: Versions, placeholder: "Boilerack, Python, vcontrold, broker"}
+    validations: {required: true}

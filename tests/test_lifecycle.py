@@ -48,14 +48,14 @@ from boilerack.adapters.config import MqttConfig, VclientConfig
 from boilerack.adapters.mqtt_paho import PahoMqttClient
 from boilerack.clock import Clock, SystemClock, check_duration
 from boilerack.lifecycle import (
-    CODE_ARRET_NORMAL,
-    CODE_INTERRUPTION,
-    SIGNALS_SURVEILLES,
+    CODE_NORMAL_STOP,
+    CODE_INTERRUPTED,
+    WATCHED_SIGNALS,
     SignalScope,
     SignalStop,
     Wakeup,
     WakeupClock,
-    resultat_logique,
+    logical_result,
     run_lifecycle,
 )
 from boilerack.runtime import (
@@ -146,9 +146,9 @@ def test_event_wait_respecte_l_echeance_quand_rien_n_est_arme() -> None:
     sens strict — voir `_TOLERANCE_HORLOGE_S`.
     """
     evenement = threading.Event()
-    debut = time.monotonic()
+    started_at = time.monotonic()
     reveille = evenement.wait(0.30)
-    ecoule = time.monotonic() - debut
+    ecoule = time.monotonic() - started_at
     assert reveille is False
     assert ecoule >= 0.30 - _TOLERANCE_HORLOGE_S
 
@@ -161,9 +161,9 @@ def test_event_wait_rend_la_main_immediatement_si_deja_arme() -> None:
     """
     evenement = threading.Event()
     evenement.set()
-    debut = time.monotonic()
+    started_at = time.monotonic()
     assert evenement.wait(30.0) is True
-    assert time.monotonic() - debut < 1.0
+    assert time.monotonic() - started_at < 1.0
 
 
 @pytest.mark.reference
@@ -173,9 +173,9 @@ def test_event_wait_est_ecourtee_par_un_armement_concurrent() -> None:
     minuterie = threading.Timer(0.10, evenement.set)
     minuterie.start()
     try:
-        debut = time.monotonic()
+        started_at = time.monotonic()
         reveille = evenement.wait(30.0)
-        ecoule = time.monotonic() - debut
+        ecoule = time.monotonic() - started_at
     finally:
         minuterie.cancel()
     assert reveille is True
@@ -336,18 +336,18 @@ def test_premiere_cause_conservee_par_setdefault() -> None:
     le second signal ne reecrit pas l'histoire, et le resultat logique reste
     deterministe.
     """
-    etat: dict[str, int] = {}
-    etat.setdefault("cause", int(signal.SIGINT))
-    etat.setdefault("cause", int(signal.SIGTERM))
-    assert etat["cause"] == int(signal.SIGINT)
+    condition: dict[str, int] = {}
+    condition.setdefault("cause", int(signal.SIGINT))
+    condition.setdefault("cause", int(signal.SIGTERM))
+    assert condition["cause"] == int(signal.SIGINT)
 
 
 @pytest.mark.reference
 def test_premiere_cause_conservee_quel_que_soit_l_ordre() -> None:
-    etat: dict[str, int] = {}
-    etat.setdefault("cause", int(signal.SIGTERM))
-    etat.setdefault("cause", int(signal.SIGINT))
-    assert etat["cause"] == int(signal.SIGTERM)
+    condition: dict[str, int] = {}
+    condition.setdefault("cause", int(signal.SIGTERM))
+    condition.setdefault("cause", int(signal.SIGINT))
+    assert condition["cause"] == int(signal.SIGTERM)
 
 
 # ---------------------------------------------------------------------------
@@ -367,15 +367,15 @@ def gestionnaires_restaures():
     try:
         yield numeros
     finally:
-        for n, ancien in anciens.items():
-            signal.signal(n, ancien)
+        for n, previous in anciens.items():
+            signal.signal(n, previous)
 
 
 @pytest.mark.reference
 def test_signal_signal_rend_le_gestionnaire_precedent(gestionnaires_restaures) -> None:
     """C'est cette valeur de retour qui rendra la restauration exacte possible."""
 
-    def gestionnaire(numero, cadre):  # pragma: no cover - jamais declenche ici
+    def gestionnaire(signum, frame):  # pragma: no cover - jamais declenche ici
         ...
 
     avant = signal.getsignal(signal.SIGINT)
@@ -390,37 +390,37 @@ def test_signal_signal_rend_le_gestionnaire_precedent(gestionnaires_restaures) -
 def test_restauration_possible_meme_lorsque_le_corps_leve(gestionnaires_restaures) -> None:
     """La portee de C9 devra restaurer dans un `finally`, pas en fin de bloc."""
 
-    def gestionnaire(numero, cadre):  # pragma: no cover - jamais declenche ici
+    def gestionnaire(signum, frame):  # pragma: no cover - jamais declenche ici
         ...
 
     avant = signal.getsignal(signal.SIGINT)
-    ancien = signal.signal(signal.SIGINT, gestionnaire)
+    previous = signal.signal(signal.SIGINT, gestionnaire)
     with pytest.raises(RuntimeError, match="panne simulee"):
         try:
             raise RuntimeError("panne simulee")
         finally:
-            signal.signal(signal.SIGINT, ancien)
+            signal.signal(signal.SIGINT, previous)
     assert signal.getsignal(signal.SIGINT) is avant
 
 
 @pytest.mark.reference
 def test_signal_signal_echoue_hors_du_fil_principal() -> None:
     """Contrainte structurante : la portee de C9 exige le fil principal."""
-    resultat: dict[str, object] = {}
+    outcome: dict[str, object] = {}
 
     def dans_un_fil() -> None:
         try:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
-            resultat["issue"] = "installe"
+            outcome["issue"] = "installe"
         except Exception as exc:
-            resultat["issue"] = type(exc).__name__
-            resultat["message"] = str(exc)
+            outcome["issue"] = type(exc).__name__
+            outcome["message"] = str(exc)
 
     fil = threading.Thread(target=dans_un_fil)
     fil.start()
     fil.join(timeout=10)
-    assert resultat["issue"] == "ValueError"
-    assert "main thread" in str(resultat["message"])
+    assert outcome["issue"] == "ValueError"
+    assert "main thread" in str(outcome["message"])
 
 
 @pytest.mark.reference
@@ -441,17 +441,17 @@ def test_sigint_arme_sans_lever_keyboard_interrupt(gestionnaires_restaures) -> N
     Un gestionnaire qui arme l'etat et ne leve rien remplace le
     `KeyboardInterrupt` par une demande d'arret. La cause est enregistree.
     """
-    etat = threading.Event()
+    condition = threading.Event()
     cause: dict[str, int] = {}
 
-    def gestionnaire(numero, cadre) -> None:
-        cause.setdefault("cause", numero)
-        if not etat.is_set():
-            etat.set()
+    def gestionnaire(signum, frame) -> None:
+        cause.setdefault("cause", signum)
+        if not condition.is_set():
+            condition.set()
 
     signal.signal(signal.SIGINT, gestionnaire)
     signal.raise_signal(signal.SIGINT)  # aucune KeyboardInterrupt attendue
-    assert etat.is_set() is True
+    assert condition.is_set() is True
     assert cause["cause"] == int(signal.SIGINT)
 
 
@@ -478,7 +478,7 @@ def test_un_gestionnaire_python_ne_s_execute_que_sur_le_fil_principal(
     """
     fil_du_gestionnaire: list[str] = []
 
-    def gestionnaire(numero, cadre) -> None:
+    def gestionnaire(signum, frame) -> None:
         fil_du_gestionnaire.append(threading.current_thread().name)
 
     signal.signal(signal.SIGINT, gestionnaire)
@@ -514,19 +514,19 @@ def test_hors_posix_sigint_ecourte_une_attente_sur_event(gestionnaires_restaures
     Ce test est conserve pour que la difference reste visible et datee, et non
     pour fonder quoi que ce soit : l'architecture `Event` est rejetee.
     """
-    etat = threading.Event()
+    condition = threading.Event()
 
-    def gestionnaire(numero, cadre) -> None:
-        if not etat.is_set():
-            etat.set()
+    def gestionnaire(signum, frame) -> None:
+        if not condition.is_set():
+            condition.set()
 
     signal.signal(signal.SIGINT, gestionnaire)
     minuterie = threading.Timer(0.10, lambda: signal.raise_signal(signal.SIGINT))
     minuterie.start()
     try:
-        debut = time.monotonic()
-        reveille = etat.wait(30.0)
-        ecoule = time.monotonic() - debut
+        started_at = time.monotonic()
+        reveille = condition.wait(30.0)
+        ecoule = time.monotonic() - started_at
     finally:
         minuterie.cancel()
     assert reveille is True
@@ -544,17 +544,17 @@ def test_time_sleep_n_est_pas_ecourte_par_un_gestionnaire_pose_drapeau(
     c'est pourquoi C9 a besoin d'une attente interruptible, et non seulement
     d'un gestionnaire.
     """
-    etat = threading.Event()
-    signal.signal(signal.SIGINT, lambda numero, cadre: etat.set())
+    condition = threading.Event()
+    signal.signal(signal.SIGINT, lambda signum, frame: condition.set())
     minuterie = threading.Timer(0.10, lambda: signal.raise_signal(signal.SIGINT))
     minuterie.start()
     try:
-        debut = time.monotonic()
+        started_at = time.monotonic()
         time.sleep(0.60)
-        ecoule = time.monotonic() - debut
+        ecoule = time.monotonic() - started_at
     finally:
         minuterie.cancel()
-    assert etat.is_set() is True, "le gestionnaire n'a pas ete execute"
+    assert condition.is_set() is True, "le gestionnaire n'a pas ete execute"
     assert ecoule >= 0.60 - _TOLERANCE_HORLOGE_S, (
         "time.sleep a ete ecourte : PEP 475 ne s'applique pas ici"
     )
@@ -573,8 +573,8 @@ class _HorlogeSurEvenement:
     attente, sans qu'aucune ligne de C8 ne change.
     """
 
-    def __init__(self, etat: threading.Event) -> None:
-        self._etat = etat
+    def __init__(self, condition: threading.Event) -> None:
+        self._etat = condition
         self.attentes: list[float] = []
 
     def now(self) -> datetime:
@@ -584,9 +584,9 @@ class _HorlogeSurEvenement:
         return time.monotonic()
 
     def sleep(self, seconds: float) -> None:
-        duree = check_duration(seconds, op="sleep()")
-        self.attentes.append(duree)
-        self._etat.wait(duree)
+        span = check_duration(seconds, op="sleep()")
+        self.attentes.append(span)
+        self._etat.wait(span)
 
 
 class _PublieurJournal:
@@ -641,15 +641,15 @@ def test_le_runner_c8_honore_un_arret_arme_pendant_son_attente() -> None:
     l'attente ; l'horloge rend la main ; le runner voit l'arret a sa
     reconsultation post-attente et sort par `stop()`.
     """
-    etat = threading.Event()
-    horloge = _HorlogeSurEvenement(etat)
+    condition = threading.Event()
+    horloge = _HorlogeSurEvenement(condition)
     publieur = _PublieurJournal(horizon_s=30.0)
-    minuterie = threading.Timer(0.10, etat.set)
+    minuterie = threading.Timer(0.10, condition.set)
     minuterie.start()
     try:
-        debut = time.monotonic()
-        ReadSurfaceRunner(publisher=publieur, clock=horloge, stop=etat).run()
-        ecoule = time.monotonic() - debut
+        started_at = time.monotonic()
+        ReadSurfaceRunner(publisher=publieur, clock=horloge, stop=condition).run()
+        ecoule = time.monotonic() - started_at
     finally:
         minuterie.cancel()
 
@@ -662,15 +662,15 @@ def test_le_runner_c8_honore_un_arret_arme_pendant_son_attente() -> None:
 
 @pytest.mark.reference
 def test_le_runner_c8_sort_immediatement_si_l_arret_est_deja_arme() -> None:
-    etat = threading.Event()
-    etat.set()
+    condition = threading.Event()
+    condition.set()
     publieur = _PublieurJournal(horizon_s=30.0)
-    horloge = _HorlogeSurEvenement(etat)
-    debut = time.monotonic()
-    ReadSurfaceRunner(publisher=publieur, clock=horloge, stop=etat).run()
+    horloge = _HorlogeSurEvenement(condition)
+    started_at = time.monotonic()
+    ReadSurfaceRunner(publisher=publieur, clock=horloge, stop=condition).run()
     assert publieur.appels == ["start", "stop"]
     assert horloge.attentes == []
-    assert time.monotonic() - debut < 5.0
+    assert time.monotonic() - started_at < 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -696,18 +696,18 @@ def test_build_runtime_reste_appelable_avec_deux_arguments_positionnels() -> Non
     """
     parametres = inspect.signature(build_runtime).parameters
     positionnels = [
-        nom
-        for nom, p in parametres.items()
+        name
+        for name, p in parametres.items()
         if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     ]
     assert positionnels == ["config", "stop"]
     assert parametres["config"].default is inspect.Parameter.empty
     assert parametres["stop"].default is inspect.Parameter.empty
-    for nom, p in parametres.items():
-        if nom in ("config", "stop"):
+    for name, p in parametres.items():
+        if name in ("config", "stop"):
             continue
-        assert p.kind is inspect.Parameter.KEYWORD_ONLY, nom
-        assert p.default is None, nom
+        assert p.kind is inspect.Parameter.KEYWORD_ONLY, name
+        assert p.default is None, name
     # La couture d'horloge de C9 est toujours la, inchangee.
     assert parametres["clock"].default is None
     assert parametres["clock"].kind is inspect.Parameter.KEYWORD_ONLY
@@ -769,9 +769,9 @@ def test_le_runner_accepte_deja_n_importe_quelle_horloge() -> None:
     parametres = inspect.signature(ReadSurfaceRunner.__init__).parameters
     assert list(parametres)[:4] == ["self", "publisher", "clock", "stop"]
     assert parametres["clock"].annotation == "Clock"
-    for nom in list(parametres)[4:]:
-        assert parametres[nom].kind is inspect.Parameter.KEYWORD_ONLY, nom
-        assert parametres[nom].default is None, nom
+    for name in list(parametres)[4:]:
+        assert parametres[name].kind is inspect.Parameter.KEYWORD_ONLY, name
+        assert parametres[name].default is None, name
 
 
 # ---------------------------------------------------------------------------
@@ -785,7 +785,7 @@ _ENFANT = """
 import sys, time
 sys.path.insert(0, %r)
 import signal
-from boilerack.lifecycle import SignalScope, resultat_logique
+from boilerack.lifecycle import SignalScope, logical_result
 
 with SignalScope() as wakeup:
     print('READY', flush=True)
@@ -794,7 +794,7 @@ with SignalScope() as wakeup:
     ecoule = time.monotonic() - debut
     arme = wakeup.stop.is_set()
     cause = wakeup.stop.cause
-    code = resultat_logique(cause)
+    code = logical_result(cause)
 print('WOKE %%s %%.4f %%s %%s' %% (arme, ecoule, int(cause) if cause else -1, code),
       flush=True)
 sys.exit(0 if arme else 3)
@@ -819,7 +819,7 @@ def test_sigterm_reveille_une_attente_dans_un_vrai_processus() -> None:
     """Preuve reelle de la couture OS -> niveau C -> descripteur -> reveil.
 
     Exerce les composants de **production** de C9 — `SignalScope`, `WakeupClock`,
-    `SignalStop`, `resultat_logique` — dans un vrai processus recevant un vrai
+    `SignalStop`, `logical_result` — dans un vrai processus recevant un vrai
     `SIGTERM`.
 
     Ne prouve pas Boilerack en production : aucun broker, aucun `vclient`,
@@ -851,11 +851,11 @@ def test_sigterm_reveille_une_attente_dans_un_vrai_processus() -> None:
             proc.kill()
             proc.wait(timeout=30)
 
-    marqueur, arme, mesure_enfant, cause, resultat = ligne.split()
+    marqueur, arme, mesure_enfant, cause, outcome = ligne.split()
     assert marqueur == "WOKE"
     assert arme == "True", "l'attente n'a pas ete reveillee par SIGTERM"
     assert int(cause) == int(signal.SIGTERM)
-    assert int(resultat) == CODE_ARRET_NORMAL, "SIGTERM doit rendre 0"
+    assert int(outcome) == CODE_NORMAL_STOP, "SIGTERM doit rendre 0"
     assert code == 0
     # Propriete FONCTIONNELLE : interrompue avant l'echeance de 60 s.
     assert float(mesure_enfant) < 30.0
@@ -902,13 +902,13 @@ def reveil():
     ancien_fd = signal.set_wakeup_fd(ecriture.fileno())
     for n in numeros:
         # Gestionnaire VIDE : il n'acquiert aucun verrou et ne touche a rien.
-        signal.signal(n, lambda numero, cadre: None)
+        signal.signal(n, lambda signum, frame: None)
     try:
         yield lecture
     finally:
         signal.set_wakeup_fd(ancien_fd)
-        for n, ancien in anciens.items():
-            signal.signal(n, ancien)
+        for n, previous in anciens.items():
+            signal.signal(n, previous)
         ecriture.close()
         lecture.close()
 
@@ -923,7 +923,7 @@ def _draine(lecture: socket.socket) -> list[int]:
 @pytest.mark.reference
 def test_set_wakeup_fd_exige_le_fil_principal() -> None:
     """Meme contrainte que `signal.signal` : aucune contrainte nouvelle."""
-    resultat: dict[str, str] = {}
+    outcome: dict[str, str] = {}
 
     def dans_un_fil() -> None:
         a, b = socket.socketpair()
@@ -931,10 +931,10 @@ def test_set_wakeup_fd_exige_le_fil_principal() -> None:
         try:
             signal.set_wakeup_fd(a.fileno())
             signal.set_wakeup_fd(-1)
-            resultat["issue"] = "accepte"
+            outcome["issue"] = "accepte"
         except Exception as exc:
-            resultat["issue"] = type(exc).__name__
-            resultat["message"] = str(exc)
+            outcome["issue"] = type(exc).__name__
+            outcome["message"] = str(exc)
         finally:
             a.close()
             b.close()
@@ -942,8 +942,8 @@ def test_set_wakeup_fd_exige_le_fil_principal() -> None:
     fil = threading.Thread(target=dans_un_fil)
     fil.start()
     fil.join(timeout=10)
-    assert resultat["issue"] == "ValueError"
-    assert "main thread" in resultat["message"]
+    assert outcome["issue"] == "ValueError"
+    assert "main thread" in outcome["message"]
 
 
 @pytest.mark.reference
@@ -980,7 +980,7 @@ def test_un_gestionnaire_python_est_indispensable_a_l_ecriture(reveil) -> None:
     signal.raise_signal(signal.SIGINT)
     assert _draine(reveil) == []
 
-    signal.signal(signal.SIGINT, lambda numero, cadre: None)
+    signal.signal(signal.SIGINT, lambda signum, frame: None)
     signal.raise_signal(signal.SIGINT)
     assert _draine(reveil) == [int(signal.SIGINT)]
 
@@ -989,7 +989,7 @@ def test_un_gestionnaire_python_est_indispensable_a_l_ecriture(reveil) -> None:
 def test_le_gestionnaire_n_a_rien_a_faire_pour_que_l_octet_soit_ecrit(reveil) -> None:
     """Le point qui elimine toute reentrance : le gestionnaire ne touche a rien."""
     executions: list[int] = []
-    signal.signal(signal.SIGINT, lambda numero, cadre: executions.append(numero))
+    signal.signal(signal.SIGINT, lambda signum, frame: executions.append(signum))
     signal.raise_signal(signal.SIGINT)
     assert _draine(reveil) == [int(signal.SIGINT)]
     assert executions == [int(signal.SIGINT)]
@@ -1004,9 +1004,9 @@ def test_l_ordre_des_octets_donne_la_premiere_cause(reveil, premier, second) -> 
     """« Premiere cause consommee = cause conservee », sans priorite inventee."""
     signal.raise_signal(premier)
     signal.raise_signal(second)
-    octets = _draine(reveil)
-    assert octets[0] == int(premier)
-    assert sorted(octets) == sorted([int(premier), int(second)])
+    raw_bytes = _draine(reveil)
+    assert raw_bytes[0] == int(premier)
+    assert sorted(raw_bytes) == sorted([int(premier), int(second)])
 
 
 @pytest.mark.reference
@@ -1016,9 +1016,9 @@ def test_le_descripteur_reste_lisible_jusqu_au_drainage(reveil) -> None:
     selecteur = selectors.DefaultSelector()
     selecteur.register(reveil, selectors.EVENT_READ)
     try:
-        debut = time.monotonic()
+        started_at = time.monotonic()
         prets = selecteur.select(timeout=30.0)
-        ecoule = time.monotonic() - debut
+        ecoule = time.monotonic() - started_at
     finally:
         selecteur.close()
     assert prets, "le descripteur aurait du etre deja lisible"
@@ -1034,9 +1034,9 @@ def test_un_signal_ecourte_une_attente_sur_selecteur(reveil) -> None:
     minuterie = threading.Timer(0.10, lambda: signal.raise_signal(signal.SIGINT))
     minuterie.start()
     try:
-        debut = time.monotonic()
+        started_at = time.monotonic()
         prets = selecteur.select(timeout=30.0)
-        ecoule = time.monotonic() - debut
+        ecoule = time.monotonic() - started_at
     finally:
         minuterie.cancel()
         selecteur.close()
@@ -1056,9 +1056,9 @@ def test_la_saturation_ne_leve_jamais_et_ne_perd_jamais_le_reveil(reveil) -> Non
     """
     for _ in range(5000):
         signal.raise_signal(signal.SIGINT)
-    octets = _draine(reveil)
-    assert octets, "le descripteur doit rester lisible"
-    assert set(octets) == {int(signal.SIGINT)}
+    raw_bytes = _draine(reveil)
+    assert raw_bytes, "le descripteur doit rester lisible"
+    assert set(raw_bytes) == {int(signal.SIGINT)}
 
 
 # ---------------------------------------------------------------------------
@@ -1075,7 +1075,7 @@ def test_les_deux_transports_sont_acceptes_par_set_wakeup_fd() -> None:
     try:
         os.set_blocking(ecriture_p, False)
         a.setblocking(False)
-        signal.signal(signal.SIGINT, lambda numero, cadre: None)
+        signal.signal(signal.SIGINT, lambda signum, frame: None)
         for descripteur in (ecriture_p, a.fileno()):
             precedent = signal.set_wakeup_fd(descripteur)
             signal.set_wakeup_fd(precedent)
@@ -1167,10 +1167,10 @@ class _EtatArretParDescripteur:
         self.cause: int | None = None
 
     def drainer(self) -> None:
-        for octet in _draine(self._lecture):
+        for byte in _draine(self._lecture):
             self.arme = True
             if self.cause is None:
-                self.cause = octet
+                self.cause = byte
 
     def is_set(self) -> bool:
         if self._draine_dans_is_set:
@@ -1181,10 +1181,10 @@ class _EtatArretParDescripteur:
 class _HorlogeParDescripteur:
     """Specimen de caracterisation. Satisfait `Clock`, attend sur le descripteur."""
 
-    def __init__(self, etat: _EtatArretParDescripteur, lecture: socket.socket) -> None:
-        self._etat = etat
-        self._selecteur = selectors.DefaultSelector()
-        self._selecteur.register(lecture, selectors.EVENT_READ)
+    def __init__(self, condition: _EtatArretParDescripteur, lecture: socket.socket) -> None:
+        self._etat = condition
+        self._selector = selectors.DefaultSelector()
+        self._selector.register(lecture, selectors.EVENT_READ)
         self.attentes: list[float] = []
 
     def now(self) -> datetime:
@@ -1194,24 +1194,24 @@ class _HorlogeParDescripteur:
         return time.monotonic()
 
     def sleep(self, seconds: float) -> None:
-        duree = check_duration(seconds, op="sleep()")
-        self.attentes.append(duree)
-        if self._selecteur.select(timeout=duree):
+        span = check_duration(seconds, op="sleep()")
+        self.attentes.append(span)
+        if self._selector.select(timeout=span):
             self._etat.drainer()
 
     def close(self) -> None:
-        self._selecteur.close()
+        self._selector.close()
 
 
 class _PublieurSignalant:
     """Publieur factice qui se signale a lui-meme au milieu du premier cycle."""
 
-    def __init__(self, echeances: list[float], numero: int | None) -> None:
+    def __init__(self, deadlines: list[float], signum: int | None) -> None:
         self.appels: list[str] = []
         self.started = False
         self.cycles = 0
-        self._echeances = echeances
-        self._numero = numero
+        self._echeances = deadlines
+        self._numero = signum
 
     def start(self) -> None:
         self.appels.append("start")
@@ -1234,15 +1234,15 @@ class _PublieurSignalant:
         self.appels.append("run_due:fin")
 
 
-def _executer(lecture, echeances, numero, draine_dans_is_set):
-    etat = _EtatArretParDescripteur(lecture, draine_dans_is_set)
-    horloge = _HorlogeParDescripteur(etat, lecture)
-    publieur = _PublieurSignalant(echeances, numero)
+def _executer(lecture, deadlines, signum, draine_dans_is_set):
+    condition = _EtatArretParDescripteur(lecture, draine_dans_is_set)
+    horloge = _HorlogeParDescripteur(condition, lecture)
+    publieur = _PublieurSignalant(deadlines, signum)
     try:
-        ReadSurfaceRunner(publisher=publieur, clock=horloge, stop=etat).run()
+        ReadSurfaceRunner(publisher=publieur, clock=horloge, stop=condition).run()
     finally:
         horloge.close()
-    return publieur, etat
+    return publieur, condition
 
 
 @pytest.mark.reference
@@ -1253,7 +1253,7 @@ def test_un_signal_pendant_run_due_ne_tronque_pas_le_cycle(reveil) -> None:
     touche pas ; l'octet est memorise ; le cycle s'acheve ; l'arret est vu au
     point de controle suivant, sans cycle superflu.
     """
-    publieur, etat = _executer(reveil, [0.0, 30.0], int(signal.SIGINT), True)
+    publieur, condition = _executer(reveil, [0.0, 30.0], int(signal.SIGINT), True)
     assert publieur.appels == [
         "start",
         "due_at",
@@ -1262,8 +1262,8 @@ def test_un_signal_pendant_run_due_ne_tronque_pas_le_cycle(reveil) -> None:
         "stop",
     ]
     assert publieur.cycles == 1
-    assert etat.arme is True
-    assert etat.cause == int(signal.SIGINT)
+    assert condition.arme is True
+    assert condition.cause == int(signal.SIGINT)
     assert publieur.started is False
 
 
@@ -1276,13 +1276,13 @@ def test_le_drainage_dans_is_set_evite_des_cycles_superflus(reveil) -> None:
     l'arret ne serait pas vu et des cycles supplementaires s'executeraient.
     Mesure ici : trois cycles au lieu d'un seul.
     """
-    echeances = [0.0, -1.0, -1.0, 30.0]
-    avec, etat_avec = _executer(reveil, echeances, int(signal.SIGINT), True)
+    deadlines = [0.0, -1.0, -1.0, 30.0]
+    avec, etat_avec = _executer(reveil, deadlines, int(signal.SIGINT), True)
     assert avec.cycles == 1
     assert etat_avec.cause == int(signal.SIGINT)
 
     signal.raise_signal(signal.SIGTERM)  # rearme le descripteur pour la variante
-    sans, etat_sans = _executer(reveil, echeances, None, False)
+    sans, etat_sans = _executer(reveil, deadlines, None, False)
     assert sans.cycles == 3, "la variante sans drainage doit executer des cycles superflus"
     assert etat_sans.arme is True
 
@@ -1296,7 +1296,7 @@ def test_aucun_verrou_n_est_pris_dans_le_chemin_de_signal(reveil) -> None:
     """
     gestionnaire = signal.getsignal(signal.SIGINT)
     source = inspect.getsource(gestionnaire)
-    assert "lambda numero, cadre: None" in source
+    assert "lambda signum, frame: None" in source
     signal.raise_signal(signal.SIGINT)
     assert _draine(reveil) == [int(signal.SIGINT)]
 
@@ -1313,16 +1313,16 @@ def portee():
     Verifie en sortie que rien n'a fuite : gestionnaires restaures, descripteur
     de reveil restaure. La portee est responsable de tout le reste.
     """
-    anciens = {n: signal.getsignal(n) for n in SIGNALS_SURVEILLES}
+    anciens = {n: signal.getsignal(n) for n in WATCHED_SIGNALS}
     ancien_fd = signal.set_wakeup_fd(-1)
     signal.set_wakeup_fd(ancien_fd)
     scope = SignalScope()
     with scope as wakeup:
         yield wakeup
-    assert all(signal.getsignal(n) is anciens[n] for n in SIGNALS_SURVEILLES)
-    courant = signal.set_wakeup_fd(-1)
-    signal.set_wakeup_fd(courant)
-    assert courant == ancien_fd
+    assert all(signal.getsignal(n) is anciens[n] for n in WATCHED_SIGNALS)
+    current_step = signal.set_wakeup_fd(-1)
+    signal.set_wakeup_fd(current_step)
+    assert current_step == ancien_fd
 
 
 @pytest.mark.reference
@@ -1382,34 +1382,34 @@ def test_stop_ignore_un_signal_non_surveille() -> None:
     Le comportement retenu — drainer sans armer — est explicite, et non un
     effet de bord silencieux.
     """
-    emetteur, recepteur = socket.socketpair()
+    sender, receiver_end = socket.socketpair()
     try:
-        emetteur.setblocking(False)
-        recepteur.setblocking(False)
-        stop = SignalStop(recepteur, (signal.SIGINT, signal.SIGTERM))
-        emetteur.send(bytes([99, int(signal.SIGTERM)]))
+        sender.setblocking(False)
+        receiver_end.setblocking(False)
+        stop = SignalStop(receiver_end, (signal.SIGINT, signal.SIGTERM))
+        sender.send(bytes([99, int(signal.SIGTERM)]))
         assert stop.is_set() is True
         assert stop.cause is signal.SIGTERM
-        assert stop.signaux_ignores == (99,)
+        assert stop.ignored_signals == (99,)
     finally:
-        emetteur.close()
-        recepteur.close()
+        sender.close()
+        receiver_end.close()
 
 
 @pytest.mark.reference
 def test_stop_reste_faux_si_seuls_des_signaux_etrangers_arrivent() -> None:
-    emetteur, recepteur = socket.socketpair()
+    sender, receiver_end = socket.socketpair()
     try:
-        emetteur.setblocking(False)
-        recepteur.setblocking(False)
-        stop = SignalStop(recepteur, (signal.SIGINT,))
-        emetteur.send(bytes([int(signal.SIGTERM), 99]))
+        sender.setblocking(False)
+        receiver_end.setblocking(False)
+        stop = SignalStop(receiver_end, (signal.SIGINT,))
+        sender.send(bytes([int(signal.SIGTERM), 99]))
         assert stop.is_set() is False
         assert stop.cause is None
-        assert stop.signaux_ignores == (int(signal.SIGTERM), 99)
+        assert stop.ignored_signals == (int(signal.SIGTERM), 99)
     finally:
-        emetteur.close()
-        recepteur.close()
+        sender.close()
+        receiver_end.close()
 
 
 @pytest.mark.reference
@@ -1435,26 +1435,26 @@ def test_horloge_satisfait_le_protocole_clock(portee) -> None:
 @pytest.mark.reference
 def test_horloge_delegue_le_temps_a_une_horloge_de_base() -> None:
     """`now()` et `monotonic()` ne reinventent rien : ils delegent."""
-    emetteur, recepteur = socket.socketpair()
+    sender, receiver_end = socket.socketpair()
     base = VirtualClock(datetime(2026, 8, 9, 12, tzinfo=timezone.utc), monotonic_start=500.0)
     try:
-        recepteur.setblocking(False)
-        horloge = WakeupClock(SignalStop(recepteur), recepteur, base=base)
+        receiver_end.setblocking(False)
+        horloge = WakeupClock(SignalStop(receiver_end), receiver_end, base=base)
         try:
             assert horloge.now() == base.now()
             assert horloge.monotonic() == 500.0
         finally:
             horloge.close()
     finally:
-        emetteur.close()
-        recepteur.close()
+        sender.close()
+        receiver_end.close()
 
 
 @pytest.mark.reference
 def test_horloge_attend_la_duree_demandee_sans_signal(portee) -> None:
-    debut = time.monotonic()
+    started_at = time.monotonic()
     assert portee.clock.sleep(0.30) is None
-    assert time.monotonic() - debut >= 0.30 - _TOLERANCE_HORLOGE_S
+    assert time.monotonic() - started_at >= 0.30 - _TOLERANCE_HORLOGE_S
 
 
 @pytest.mark.reference
@@ -1462,9 +1462,9 @@ def test_horloge_est_ecourtee_par_un_signal(portee) -> None:
     minuterie = threading.Timer(0.10, lambda: signal.raise_signal(signal.SIGTERM))
     minuterie.start()
     try:
-        debut = time.monotonic()
+        started_at = time.monotonic()
         portee.clock.sleep(30.0)
-        ecoule = time.monotonic() - debut
+        ecoule = time.monotonic() - started_at
     finally:
         minuterie.cancel()
     assert ecoule < 5.0, "l'attente n'a pas ete ecourtee"
@@ -1486,9 +1486,9 @@ def test_horloge_draine_pendant_l_attente(portee) -> None:
 @pytest.mark.reference
 def test_horloge_rend_la_main_immediatement_si_le_signal_precede_l_attente(portee) -> None:
     signal.raise_signal(signal.SIGTERM)
-    debut = time.monotonic()
+    started_at = time.monotonic()
     portee.clock.sleep(30.0)
-    assert time.monotonic() - debut < 5.0
+    assert time.monotonic() - started_at < 5.0
     assert portee.stop.cause is signal.SIGTERM
 
 
@@ -1518,7 +1518,7 @@ def test_horloge_refuse_les_memes_durees_que_les_autres(portee, invalide) -> Non
 
 
 def _etat_global() -> tuple[dict, int]:
-    gestionnaires = {n: signal.getsignal(n) for n in SIGNALS_SURVEILLES}
+    gestionnaires = {n: signal.getsignal(n) for n in WATCHED_SIGNALS}
     fd = signal.set_wakeup_fd(-1)
     signal.set_wakeup_fd(fd)
     return gestionnaires, fd
@@ -1532,11 +1532,11 @@ def test_portee_installe_puis_restaure_exactement() -> None:
         pendant_gestionnaires, pendant_fd = _etat_global()
         assert all(
             pendant_gestionnaires[n] is not avant_gestionnaires[n]
-            for n in SIGNALS_SURVEILLES
+            for n in WATCHED_SIGNALS
         )
         assert pendant_fd != avant_fd
     apres_gestionnaires, apres_fd = _etat_global()
-    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in SIGNALS_SURVEILLES)
+    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in WATCHED_SIGNALS)
     assert apres_fd == avant_fd
 
 
@@ -1547,7 +1547,7 @@ def test_portee_restaure_meme_lorsque_le_corps_leve() -> None:
         with SignalScope():
             raise RuntimeError("panne simulee")
     apres_gestionnaires, apres_fd = _etat_global()
-    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in SIGNALS_SURVEILLES)
+    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in WATCHED_SIGNALS)
     assert apres_fd == avant_fd
 
 
@@ -1555,13 +1555,13 @@ def test_portee_restaure_meme_lorsque_le_corps_leve() -> None:
 def test_portee_ferme_les_deux_sockets() -> None:
     scope = SignalScope()
     with scope as wakeup:
-        emetteur = scope._emetteur  # type: ignore[attr-defined]
-        recepteur = scope._recepteur  # type: ignore[attr-defined]
-        assert emetteur.fileno() >= 0
-        assert recepteur.fileno() >= 0
+        sender = scope._sender  # type: ignore[attr-defined]
+        receiver_end = scope._receiver_sock  # type: ignore[attr-defined]
+        assert sender.fileno() >= 0
+        assert receiver_end.fileno() >= 0
         del wakeup
-    assert emetteur.fileno() == -1, "socket emettrice non fermee"
-    assert recepteur.fileno() == -1, "socket receptrice non fermee"
+    assert sender.fileno() == -1, "socket emettrice non fermee"
+    assert receiver_end.fileno() == -1, "socket receptrice non fermee"
 
 
 @pytest.mark.reference
@@ -1569,11 +1569,11 @@ def test_portee_ferme_les_sockets_meme_sur_exception() -> None:
     scope = SignalScope()
     with pytest.raises(RuntimeError):
         with scope:
-            emetteur = scope._emetteur  # type: ignore[attr-defined]
-            recepteur = scope._recepteur  # type: ignore[attr-defined]
+            sender = scope._sender  # type: ignore[attr-defined]
+            receiver_end = scope._receiver_sock  # type: ignore[attr-defined]
             raise RuntimeError("panne simulee")
-    assert emetteur.fileno() == -1
-    assert recepteur.fileno() == -1
+    assert sender.fileno() == -1
+    assert receiver_end.fileno() == -1
 
 
 @pytest.mark.reference
@@ -1620,21 +1620,21 @@ def test_le_module_ne_definit_aucun_etat_mutable_global() -> None:
 
 @pytest.mark.reference
 def test_portee_refuse_le_hors_fil_principal() -> None:
-    resultat: dict[str, str] = {}
+    outcome: dict[str, str] = {}
 
     def dans_un_fil() -> None:
         try:
             with SignalScope():
-                resultat["issue"] = "acceptee"
+                outcome["issue"] = "acceptee"
         except Exception as exc:
-            resultat["issue"] = type(exc).__name__
-            resultat["message"] = str(exc)
+            outcome["issue"] = type(exc).__name__
+            outcome["message"] = str(exc)
 
     fil = threading.Thread(target=dans_un_fil)
     fil.start()
     fil.join(timeout=10)
-    assert resultat["issue"] == "RuntimeError"
-    assert "fil principal" in resultat["message"]
+    assert outcome["issue"] == "RuntimeError"
+    assert "main thread" in outcome["message"]
 
 
 @pytest.mark.reference
@@ -1668,11 +1668,11 @@ def test_portees_imbriquees_restaurent_dans_le_bon_ordre() -> None:
         rendu_gestionnaires, rendu_fd = _etat_global()
         assert rendu_fd == externe_fd
         assert all(
-            rendu_gestionnaires[n] is externe_gestionnaires[n] for n in SIGNALS_SURVEILLES
+            rendu_gestionnaires[n] is externe_gestionnaires[n] for n in WATCHED_SIGNALS
         )
     apres_gestionnaires, apres_fd = _etat_global()
     assert apres_fd == avant_fd
-    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in SIGNALS_SURVEILLES)
+    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in WATCHED_SIGNALS)
 
 
 @pytest.mark.reference
@@ -1685,7 +1685,7 @@ def test_le_corps_et_la_restauration_en_echec_sont_groupes() -> None:
     origine = OSError("panne du corps")
     with pytest.raises(ExceptionGroup) as capture:
         with scope:
-            scope._retirer_descripteur = _lever_restauration  # type: ignore[assignment]
+            scope._remove_wakeup_fd = _lever_restauration  # type: ignore[assignment]
             raise origine
     assert len(capture.value.exceptions) == 2
     assert capture.value.exceptions[0] is origine
@@ -1702,7 +1702,7 @@ def test_une_restauration_en_echec_seule_remonte_telle_quelle() -> None:
     scope = SignalScope()
     with pytest.raises(RuntimeError, match="restauration impossible") as capture:
         with scope:
-            scope._retirer_descripteur = _lever_restauration  # type: ignore[assignment]
+            scope._remove_wakeup_fd = _lever_restauration  # type: ignore[assignment]
     assert not isinstance(capture.value, ExceptionGroup)
     signal.set_wakeup_fd(-1)
 
@@ -1737,7 +1737,7 @@ def _monter_runtime(monkeypatch, action=None) -> _RunnerFactice:
         # portent sur le cycle de vie, pas sur la composition — et la relever
         # permet de prouver qu'elle vaut `None` quand l'autorite est fermee.
         faux.vu = (config, stop, clock)  # type: ignore[attr-defined]
-        faux.fabrique = transaction_factory  # type: ignore[attr-defined]
+        faux.factory = transaction_factory  # type: ignore[attr-defined]
         return SimpleNamespace(publisher=None, runner=runner, transaction=None)
 
     monkeypatch.setattr(boilerack.lifecycle, "build_runtime", faux)
@@ -1748,7 +1748,7 @@ def _monter_runtime(monkeypatch, action=None) -> _RunnerFactice:
 @pytest.mark.reference
 def test_retour_normal_sans_signal_rend_zero(monkeypatch) -> None:
     _monter_runtime(monkeypatch)
-    assert run_lifecycle(_config_runtime()) == CODE_ARRET_NORMAL
+    assert run_lifecycle(_config_runtime()) == CODE_NORMAL_STOP
 
 
 @pytest.mark.reference
@@ -1759,7 +1759,7 @@ def test_sigterm_puis_arret_propre_rend_zero(monkeypatch) -> None:
     lue — c'est exactement le defaut qu'a revele le cas `SIGINT`.
     """
     _monter_runtime(monkeypatch, action=lambda: signal.raise_signal(signal.SIGTERM))
-    assert run_lifecycle(_config_runtime()) == CODE_ARRET_NORMAL
+    assert run_lifecycle(_config_runtime()) == CODE_NORMAL_STOP
     _, stop, _ = boilerack.lifecycle.build_runtime.vu  # type: ignore[attr-defined]
     assert stop.cause is signal.SIGTERM
 
@@ -1768,7 +1768,7 @@ def test_sigterm_puis_arret_propre_rend_zero(monkeypatch) -> None:
 def test_sigint_puis_arret_propre_rend_130(monkeypatch) -> None:
     """Ctrl-C ne leve plus `KeyboardInterrupt` : il devient un arret propre."""
     _monter_runtime(monkeypatch, action=lambda: signal.raise_signal(signal.SIGINT))
-    assert run_lifecycle(_config_runtime()) == CODE_INTERRUPTION
+    assert run_lifecycle(_config_runtime()) == CODE_INTERRUPTED
     _, stop, _ = boilerack.lifecycle.build_runtime.vu  # type: ignore[attr-defined]
     assert stop.cause is signal.SIGINT
 
@@ -1781,7 +1781,7 @@ def test_le_drainage_ultime_rattrape_un_signal_tardif(monkeypatch) -> None:
     `run_lifecycle` peut voir la cause. C'est le defaut qu'a revele ce test.
     """
     _monter_runtime(monkeypatch, action=lambda: signal.raise_signal(signal.SIGINT))
-    assert run_lifecycle(_config_runtime()) == CODE_INTERRUPTION
+    assert run_lifecycle(_config_runtime()) == CODE_INTERRUPTED
 
 
 @pytest.mark.reference
@@ -1791,7 +1791,7 @@ def test_sigint_ne_leve_plus_keyboard_interrupt(monkeypatch) -> None:
         code = run_lifecycle(_config_runtime())
     except KeyboardInterrupt:  # pragma: no cover - regression
         pytest.fail("KeyboardInterrupt levee : le chemin brutal est revenu")
-    assert code == CODE_INTERRUPTION
+    assert code == CODE_INTERRUPTED
 
 
 @pytest.mark.reference
@@ -1810,17 +1810,17 @@ def test_une_panne_traverse_avec_son_identite(monkeypatch) -> None:
 
 @pytest.mark.reference
 def test_un_exception_group_c8_traverse_inchange(monkeypatch) -> None:
-    groupe = ExceptionGroup(
+    group = ExceptionGroup(
         "echec de la boucle, puis de l'arret", [OSError("a"), RuntimeError("b")]
     )
 
     def lever() -> None:
-        raise groupe
+        raise group
 
     _monter_runtime(monkeypatch, action=lever)
     with pytest.raises(ExceptionGroup) as capture:
         run_lifecycle(_config_runtime())
-    assert capture.value is groupe
+    assert capture.value is group
     assert [type(e).__name__ for e in capture.value.exceptions] == ["OSError", "RuntimeError"]
 
 
@@ -1836,7 +1836,7 @@ def test_une_panne_n_empeche_pas_la_restauration(monkeypatch) -> None:
         run_lifecycle(_config_runtime())
     apres_gestionnaires, apres_fd = _etat_global()
     assert apres_fd == avant_fd
-    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in SIGNALS_SURVEILLES)
+    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in WATCHED_SIGNALS)
 
 
 @pytest.mark.reference
@@ -1856,7 +1856,7 @@ def test_le_cycle_de_vie_ne_transmet_aucune_fabrique_si_l_autorite_est_fermee(
     """La COUTURE elle-meme est eprouvee, pas seulement ses deux extremites.
 
     POURQUOI CE TEST EXISTE
-        `_composer_transaction` rend bien `None` sur autorite fermee, et
+        `_compose_transaction` rend bien `None` sur autorite fermee, et
         `build_runtime` compose bien ce qu'on lui donne : ces deux faits ont
         leurs propres preuves. Ils ne disent RIEN du fil qui les relie. Retirer
         l'argument `transaction_factory=` de l'appel reel laissait toute la suite
@@ -1868,7 +1868,7 @@ def test_le_cycle_de_vie_ne_transmet_aucune_fabrique_si_l_autorite_est_fermee(
     """
     _monter_runtime(monkeypatch)
     run_lifecycle(_config_runtime())
-    assert boilerack.lifecycle.build_runtime.fabrique is None  # type: ignore[attr-defined]
+    assert boilerack.lifecycle.build_runtime.factory is None  # type: ignore[attr-defined]
 
 
 @pytest.mark.reference
@@ -1886,16 +1886,18 @@ def test_le_cycle_de_vie_transmet_une_fabrique_si_l_autorite_est_ouverte(
     """
     _monter_runtime(monkeypatch)
     run_lifecycle(_config_runtime(transactionnelle=True))
-    fabrique = boilerack.lifecycle.build_runtime.fabrique  # type: ignore[attr-defined]
-    assert fabrique is not None, "la couture lifecycle -> build_runtime est rompue"
-    assert callable(fabrique)
+    factory = boilerack.lifecycle.build_runtime.factory  # type: ignore[attr-defined]
+    assert factory is not None, "la couture lifecycle -> build_runtime est rompue"
+    assert callable(factory)
 
 
 @pytest.mark.reference
 def test_resultat_logique_ne_connait_que_deux_valeurs() -> None:
-    assert resultat_logique(None) == CODE_ARRET_NORMAL
-    assert resultat_logique(signal.SIGTERM) == CODE_ARRET_NORMAL
-    assert resultat_logique(signal.SIGINT) == CODE_INTERRUPTION
+    assert logical_result(None) == CODE_NORMAL_STOP
+    assert logical_result(signal.SIGTERM) == CODE_NORMAL_STOP
+    assert logical_result(signal.SIGINT) == CODE_INTERRUPTED
+    # Literal: the systemd unit relies on it (`RestartPreventExitStatus=2 130`).
+    assert CODE_INTERRUPTED == 130
 
 
 # ---------------------------------------------------------------------------
@@ -2048,7 +2050,7 @@ def test_echec_partiel_de_l_entree_ne_laisse_rien_installe(monkeypatch) -> None:
 
     Tue le mutant « retirer le nettoyage du chemin d'echec de `__enter__` ».
     """
-    avant_gestionnaires = {n: signal.getsignal(n) for n in SIGNALS_SURVEILLES}
+    avant_gestionnaires = {n: signal.getsignal(n) for n in WATCHED_SIGNALS}
     avant_fd = signal.set_wakeup_fd(-1)
     signal.set_wakeup_fd(avant_fd)
 
@@ -2056,14 +2058,14 @@ def test_echec_partiel_de_l_entree_ne_laisse_rien_installe(monkeypatch) -> None:
     vrai_signal = signal.signal
     poses: list[int] = []
 
-    def signal_defaillant(numero, gestionnaire):
+    def signal_defaillant(signum, gestionnaire):
         if (
-            numero == signal.SIGTERM
-            and gestionnaire is boilerack.lifecycle._gestionnaire_vide
+            signum == signal.SIGTERM
+            and gestionnaire is boilerack.lifecycle._noop_handler
         ):
             raise OSError("installation impossible")
-        poses.append(int(numero))
-        return vrai_signal(numero, gestionnaire)
+        poses.append(int(signum))
+        return vrai_signal(signum, gestionnaire)
 
     monkeypatch.setattr(signal, "signal", signal_defaillant)
 
@@ -2074,16 +2076,16 @@ def test_echec_partiel_de_l_entree_ne_laisse_rien_installe(monkeypatch) -> None:
     monkeypatch.undo()
 
     assert paires, "aucune paire de sockets n'a ete creee : scenario invalide"
-    emetteur, recepteur = paires[0]
-    assert emetteur.fileno() == -1, "socket emettrice laissee ouverte"
-    assert recepteur.fileno() == -1, "socket receptrice laissee ouverte"
+    sender, receiver_end = paires[0]
+    assert sender.fileno() == -1, "socket emettrice laissee ouverte"
+    assert receiver_end.fileno() == -1, "socket receptrice laissee ouverte"
 
     apres_fd = signal.set_wakeup_fd(-1)
     signal.set_wakeup_fd(apres_fd)
     assert apres_fd == avant_fd, "descripteur de reveil non restaure"
 
-    for numero, ancien in avant_gestionnaires.items():
-        assert signal.getsignal(numero) is ancien, f"gestionnaire {numero} non restaure"
+    for signum, previous in avant_gestionnaires.items():
+        assert signal.getsignal(signum) is previous, f"gestionnaire {signum} non restaure"
 
     assert int(signal.SIGINT) in poses, "le scenario n'a pas atteint l'installation partielle"
 
@@ -2091,7 +2093,7 @@ def test_echec_partiel_de_l_entree_ne_laisse_rien_installe(monkeypatch) -> None:
 @pytest.mark.reference
 def test_echec_des_l_installation_du_descripteur_ne_laisse_rien_ouvert(monkeypatch) -> None:
     """Meme exigence lorsque l'echec survient encore plus tot."""
-    avant_gestionnaires = {n: signal.getsignal(n) for n in SIGNALS_SURVEILLES}
+    avant_gestionnaires = {n: signal.getsignal(n) for n in WATCHED_SIGNALS}
     paires = _capturer_la_paire(monkeypatch)
 
     def wakeup_defaillant(descripteur, **kwargs):
@@ -2105,11 +2107,11 @@ def test_echec_des_l_installation_du_descripteur_ne_laisse_rien_ouvert(monkeypat
 
     monkeypatch.undo()
 
-    emetteur, recepteur = paires[0]
-    assert emetteur.fileno() == -1
-    assert recepteur.fileno() == -1
-    for numero, ancien in avant_gestionnaires.items():
-        assert signal.getsignal(numero) is ancien
+    sender, receiver_end = paires[0]
+    assert sender.fileno() == -1
+    assert receiver_end.fileno() == -1
+    for signum, previous in avant_gestionnaires.items():
+        assert signal.getsignal(signum) is previous
 
 
 # ---------------------------------------------------------------------------
@@ -2132,16 +2134,16 @@ def test_system_exit_et_restauration_en_echec_sont_tous_deux_conserves() -> None
     origine = SystemExit(3)
     with pytest.raises(BaseExceptionGroup) as capture:
         with scope:
-            scope._retirer_descripteur = _lever_restauration  # type: ignore[assignment]
+            scope._remove_wakeup_fd = _lever_restauration  # type: ignore[assignment]
             raise origine
-    groupe = capture.value
-    assert not isinstance(groupe, ExceptionGroup), (
+    group = capture.value
+    assert not isinstance(group, ExceptionGroup), (
         "un melange contenant une BaseException ne doit pas etre un ExceptionGroup"
     )
-    assert len(groupe.exceptions) == 2
-    assert groupe.exceptions[0] is origine
-    assert isinstance(groupe.exceptions[1], RuntimeError)
-    assert str(groupe.exceptions[1]) == "restauration impossible"
+    assert len(group.exceptions) == 2
+    assert group.exceptions[0] is origine
+    assert isinstance(group.exceptions[1], RuntimeError)
+    assert str(group.exceptions[1]) == "restauration impossible"
     signal.set_wakeup_fd(-1)  # la restauration a ete sabotee
 
 
@@ -2152,7 +2154,7 @@ def test_une_base_exception_quelconque_est_conservee_de_la_meme_facon() -> None:
     origine = _PanneDeBase("panne de base")
     with pytest.raises(BaseExceptionGroup) as capture:
         with scope:
-            scope._retirer_descripteur = _lever_restauration  # type: ignore[assignment]
+            scope._remove_wakeup_fd = _lever_restauration  # type: ignore[assignment]
             raise origine
     assert capture.value.exceptions[0] is origine
     assert isinstance(capture.value.exceptions[1], RuntimeError)
@@ -2166,7 +2168,7 @@ def test_keyboard_interrupt_et_restauration_en_echec() -> None:
     origine = KeyboardInterrupt()
     with pytest.raises(BaseExceptionGroup) as capture:
         with scope:
-            scope._retirer_descripteur = _lever_restauration  # type: ignore[assignment]
+            scope._remove_wakeup_fd = _lever_restauration  # type: ignore[assignment]
             raise origine
     assert capture.value.exceptions[0] is origine
     signal.set_wakeup_fd(-1)
@@ -2183,7 +2185,7 @@ def test_deux_exceptions_ordinaires_donnent_toujours_un_exception_group() -> Non
     origine = OSError("panne du corps")
     with pytest.raises(ExceptionGroup) as capture:
         with scope:
-            scope._retirer_descripteur = _lever_restauration  # type: ignore[assignment]
+            scope._remove_wakeup_fd = _lever_restauration  # type: ignore[assignment]
             raise origine
     assert type(capture.value) is ExceptionGroup
     assert capture.value.exceptions[0] is origine
@@ -2208,7 +2210,7 @@ def test_base_exception_seule_laisse_l_etat_global_restaure() -> None:
             raise SystemExit(7)
     apres_gestionnaires, apres_fd = _etat_global()
     assert apres_fd == avant_fd
-    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in SIGNALS_SURVEILLES)
+    assert all(apres_gestionnaires[n] is avant_gestionnaires[n] for n in WATCHED_SIGNALS)
 
 
 # ---------------------------------------------------------------------------
@@ -2220,13 +2222,13 @@ def _entree_qui_echoue(monkeypatch, origine: BaseException) -> None:
     """Fait echouer la pose de `SIGTERM`, apres que tout le reste a reussi."""
     vrai_signal = signal.signal
 
-    def signal_defaillant(numero, gestionnaire):
+    def signal_defaillant(signum, gestionnaire):
         if (
-            numero == signal.SIGTERM
-            and gestionnaire is boilerack.lifecycle._gestionnaire_vide
+            signum == signal.SIGTERM
+            and gestionnaire is boilerack.lifecycle._noop_handler
         ):
             raise origine
-        return vrai_signal(numero, gestionnaire)
+        return vrai_signal(signum, gestionnaire)
 
     monkeypatch.setattr(signal, "signal", signal_defaillant)
 
@@ -2238,7 +2240,7 @@ def _saboter_le_nettoyage(scope: SignalScope) -> RuntimeError:
     nettoyage echoue. C'est le cas le plus exigeant pour la politique d'erreur,
     puisque rien ne justifierait de perdre l'erreur d'entree.
     """
-    vrai_restaurer = scope._restaurer  # type: ignore[attr-defined]
+    vrai_restaurer = scope._restore  # type: ignore[attr-defined]
     panne = RuntimeError("nettoyage impossible")
 
     def restaurer_defaillant() -> None:
@@ -2247,7 +2249,7 @@ def _saboter_le_nettoyage(scope: SignalScope) -> RuntimeError:
         finally:
             raise panne
 
-    scope._restaurer = restaurer_defaillant  # type: ignore[assignment]
+    scope._restore = restaurer_defaillant  # type: ignore[assignment]
     return panne
 
 
@@ -2269,10 +2271,10 @@ def test_entree_et_nettoyage_en_echec_sont_tous_deux_conserves(monkeypatch) -> N
             pytest.fail("l'entree aurait du echouer")  # pragma: no cover
 
     monkeypatch.undo()
-    groupe = capture.value
-    assert len(groupe.exceptions) == 2
-    assert groupe.exceptions[0] is origine
-    assert groupe.exceptions[1] is panne
+    group = capture.value
+    assert len(group.exceptions) == 2
+    assert group.exceptions[0] is origine
+    assert group.exceptions[1] is panne
     signal.set_wakeup_fd(-1)
 
 
@@ -2289,10 +2291,10 @@ def test_entree_base_exception_et_nettoyage_en_echec(monkeypatch) -> None:
             pytest.fail("l'entree aurait du echouer")  # pragma: no cover
 
     monkeypatch.undo()
-    groupe = capture.value
-    assert not isinstance(groupe, ExceptionGroup)
-    assert groupe.exceptions[0] is origine
-    assert groupe.exceptions[1] is panne
+    group = capture.value
+    assert not isinstance(group, ExceptionGroup)
+    assert group.exceptions[0] is origine
+    assert group.exceptions[1] is panne
     signal.set_wakeup_fd(-1)
 
 
@@ -2348,7 +2350,7 @@ def test_entree_base_exception_avec_nettoyage_reussi_traverse_telle_quelle(
 @pytest.mark.reference
 def test_le_double_echec_d_entree_rend_tout_de_meme_les_ressources(monkeypatch) -> None:
     """Le nettoyage a bien eu lieu, meme si son compte rendu a echoue."""
-    avant_gestionnaires = {n: signal.getsignal(n) for n in SIGNALS_SURVEILLES}
+    avant_gestionnaires = {n: signal.getsignal(n) for n in WATCHED_SIGNALS}
     avant_fd = signal.set_wakeup_fd(-1)
     signal.set_wakeup_fd(avant_fd)
     paires = _capturer_la_paire(monkeypatch)
@@ -2362,11 +2364,11 @@ def test_le_double_echec_d_entree_rend_tout_de_meme_les_ressources(monkeypatch) 
             pytest.fail("l'entree aurait du echouer")  # pragma: no cover
 
     monkeypatch.undo()
-    emetteur, recepteur = paires[0]
-    assert emetteur.fileno() == -1
-    assert recepteur.fileno() == -1
+    sender, receiver_end = paires[0]
+    assert sender.fileno() == -1
+    assert receiver_end.fileno() == -1
     apres_fd = signal.set_wakeup_fd(-1)
     signal.set_wakeup_fd(apres_fd)
     assert apres_fd == avant_fd
-    for numero, ancien in avant_gestionnaires.items():
-        assert signal.getsignal(numero) is ancien
+    for signum, previous in avant_gestionnaires.items():
+        assert signal.getsignal(signum) is previous

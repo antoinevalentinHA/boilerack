@@ -64,16 +64,16 @@ install = charger_installateur()
 
 @pytest.fixture
 def systeme(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Racine tenant lieu de racine du systeme. N'est jamais `/`."""
+    """Root tenant lieu de racine du systeme. N'est jamais `/`."""
     return racine_systeme_factice(tmp_path)
 
 
 @pytest.fixture
 def synthetique(tmp_path: pathlib.Path) -> pathlib.Path:
-    """Racine synthetique ordinaire, distincte de la racine de reference."""
-    racine = tmp_path / "racine_synthetique"
-    racine.mkdir()
-    return racine
+    """Root synthetique ordinaire, distincte de la racine de reference."""
+    root = tmp_path / "racine_synthetique"
+    root.mkdir()
+    return root
 
 
 @pytest.fixture
@@ -92,10 +92,10 @@ def checkout(tmp_path: pathlib.Path) -> pathlib.Path:
     return base
 
 
-def _peupler(racine: pathlib.Path) -> None:
+def _peupler(root: pathlib.Path) -> None:
     """Depose de quoi rendre visible le moindre effet parasite sur la racine."""
-    (racine / "temoin").mkdir(exist_ok=True)
-    (racine / "temoin" / "fichier.txt").write_bytes(b"temoin\n")
+    (root / "temoin").mkdir(exist_ok=True)
+    (root / "temoin" / "fichier.txt").write_bytes(b"temoin\n")
 
 
 #: Chemin factice rendu par la resolution PC8 substituee. N'existe pas, et n'a
@@ -116,24 +116,24 @@ def mode_reel(monkeypatch):
         appels["resolution"] += 1
         return SHELL_FACTICE
 
-    monkeypatch.setattr(install, "_est_admin_reel", lambda: True)
-    monkeypatch.setattr(install, "_resoudre_shell_non_connectable", _resoudre)
+    monkeypatch.setattr(install, "_is_real_admin", lambda: True)
+    monkeypatch.setattr(install, "_resolve_nologin_shell", _resoudre)
     return appels
 
 
-def _installer(checkout, racine, systeme, **kwargs):
+def _installer(checkout, root, systeme, **kwargs):
     """Installe avec les deux coutures doublees. Rend (resultat, venv, actes)."""
-    double_venv = kwargs.pop("double_venv", None) or DoubleVenv(racine)
+    double_venv = kwargs.pop("double_venv", None) or DoubleVenv(root)
     double_actes = kwargs.pop("double_actes", None) or DoubleActes()
-    resultat = install.installer(
+    outcome = install.install(
         checkout=checkout,
-        racine=racine,
-        racine_systeme=systeme,
-        construire_venv=double_venv,
-        appliquer_actes=double_actes,
+        root=root,
+        system_root=systeme,
+        build_venv=double_venv,
+        apply_acts=double_actes,
         **kwargs,
     )
-    return resultat, double_venv, double_actes
+    return outcome, double_venv, double_actes
 
 
 # ---------------------------------------------------------------------------
@@ -142,24 +142,24 @@ def _installer(checkout, racine, systeme, **kwargs):
 
 
 def test_racine_de_reference_est_classee_reelle(systeme: pathlib.Path) -> None:
-    assert install.classer_racine(systeme, systeme).designe_le_systeme is True
+    assert install.classify_root(systeme, systeme).is_system_root is True
 
 
 def test_racine_synthetique_est_classee_synthetique(
     systeme: pathlib.Path, synthetique: pathlib.Path
 ) -> None:
-    assert install.classer_racine(synthetique, systeme).designe_le_systeme is False
+    assert install.classify_root(synthetique, systeme).is_system_root is False
 
 
 def test_alias_point_designe_la_racine_du_systeme(systeme: pathlib.Path) -> None:
     """M23 : `<racine>/.` s'ecrit autrement et designe la meme chose."""
-    assert install.classer_racine(systeme / ".", systeme).designe_le_systeme is True
+    assert install.classify_root(systeme / ".", systeme).is_system_root is True
 
 
 def test_alias_point_point_designe_la_racine_du_systeme(systeme: pathlib.Path) -> None:
     """M23 : `<racine>/opt/..` remonte sur la racine du systeme."""
     alias = systeme / "opt" / ".."
-    assert install.classer_racine(alias, systeme).designe_le_systeme is True
+    assert install.classify_root(alias, systeme).is_system_root is True
 
 
 def test_lien_symbolique_vers_la_racine_du_systeme_est_classe_reel(
@@ -168,9 +168,9 @@ def test_lien_symbolique_vers_la_racine_du_systeme_est_classe_reel(
     """M23, variante lien symbolique. Ecartee explicitement si la plateforme la refuse."""
     if not liens_symboliques_disponibles(tmp_path):
         pytest.skip("creation de lien symbolique indisponible sur cette plateforme")
-    lien = tmp_path / "lien_vers_systeme"
-    lien.symlink_to(systeme, target_is_directory=True)
-    assert install.classer_racine(lien, systeme).designe_le_systeme is True
+    link = tmp_path / "lien_vers_systeme"
+    link.symlink_to(systeme, target_is_directory=True)
+    assert install.classify_root(link, systeme).is_system_root is True
 
 
 def test_la_classification_n_est_pas_une_comparaison_de_chaines(
@@ -190,7 +190,7 @@ def test_la_classification_n_est_pas_une_comparaison_de_chaines(
     assert str(pathlib.Path(ecrites[1])) == str(systeme), "pathlib absorbe le point"
     assert str(pathlib.Path(ecrites[2])) != str(systeme), "le double point subsiste"
 
-    assert all(install.classer_racine(e, systeme).designe_le_systeme for e in ecrites)
+    assert all(install.classify_root(e, systeme).is_system_root for e in ecrites)
 
 
 def test_racine_inexistante_ne_designe_pas_la_racine_du_systeme(
@@ -198,59 +198,59 @@ def test_racine_inexistante_ne_designe_pas_la_racine_du_systeme(
 ) -> None:
     """Une racine absente ne peut pas etre la racine du systeme, qui existe toujours."""
     absente = tmp_path / "nexiste" / "pas"
-    assert install.classer_racine(absente, systeme).designe_le_systeme is False
+    assert install.classify_root(absente, systeme).is_system_root is False
 
 
 def test_la_source_ne_compare_pas_la_racine_a_une_chaine() -> None:
     """M23 / M24 : aucune comparaison textuelle a la racine dans le code."""
     source = CHEMIN_INSTALLATEUR.read_text(encoding="utf-8")
-    for motif in ('== "/"', "== '/'", '!= "/"', "!= '/'", 'startswith("/")'):
-        assert motif not in source, f"comparaison textuelle de racine : {motif}"
+    for why in ('== "/"', "== '/'", '!= "/"', "!= '/'", 'startswith("/")'):
+        assert why not in source, f"comparaison textuelle de racine : {why}"
 
 
 # ---------------------------------------------------------------------------
-# Racine systeme par defaut — reserve R2 de l'audit B1
+# Root systeme par defaut — reserve R2 de l'audit B1
 # ---------------------------------------------------------------------------
 
 
 def test_la_racine_systeme_par_defaut_est_celle_du_systeme() -> None:
     """Le chemin de PRODUCTION vise bien la vraie racine, sans jamais y toucher."""
-    assert install._racine_systeme_par_defaut() == pathlib.Path(os.sep)
+    assert install._default_system_root() == pathlib.Path(os.sep)
 
 
 def test_sans_argument_la_classification_utilise_la_vraie_racine(
     tmp_path: pathlib.Path,
 ) -> None:
     """Aucune couture n'est active par defaut : un tempdir n'est pas la racine."""
-    assert install.classer_racine(tmp_path).designe_le_systeme is False
+    assert install.classify_root(tmp_path).is_system_root is False
 
 
 def test_aucune_variable_d_environnement_ne_redefinit_la_racine_systeme(
     monkeypatch, tmp_path: pathlib.Path
 ) -> None:
     """La couture n'est ni une option, ni une variable, ni une cle de configuration."""
-    for nom in ("BOILERACK_SYSTEM_ROOT", "BOILERACK_ROOT", "SYSTEM_ROOT", "ROOT"):
-        monkeypatch.setenv(nom, str(tmp_path))
-    assert install.classer_racine(tmp_path).designe_le_systeme is False
+    for name in ("BOILERACK_SYSTEM_ROOT", "BOILERACK_ROOT", "SYSTEM_ROOT", "ROOT"):
+        monkeypatch.setenv(name, str(tmp_path))
+    assert install.classify_root(tmp_path).is_system_root is False
 
     # Preuve structurelle, portee sur les DEUX fonctions qui decident de la
     # racine de reference. La porter sur tout le module serait trop large : la
     # resolution de PC8 consulte legitimement `PATH` pour trouver `nologin`, ce
     # qui ne redefinit aucune racine.
     arbre = ast.parse(CHEMIN_INSTALLATEUR.read_text(encoding="utf-8"))
-    concernees = {"_racine_systeme_par_defaut", "classer_racine"}
+    concernees = {"_default_system_root", "classify_root"}
     vues = set()
     for noeud in ast.walk(arbre):
         if isinstance(noeud, ast.FunctionDef) and noeud.name in concernees:
             vues.add(noeud.name)
-            lectures = {
+            readings = {
                 fils.attr
                 for fils in ast.walk(noeud)
                 if isinstance(fils, ast.Attribute)
                 and isinstance(fils.value, ast.Name)
                 and fils.value.id == "os"
             }
-            assert lectures & {"environ", "getenv", "environb"} == set(), noeud.name
+            assert readings & {"environ", "getenv", "environb"} == set(), noeud.name
     assert vues == concernees, "les deux fonctions doivent exister"
 
 
@@ -262,9 +262,9 @@ def test_aucune_variable_d_environnement_ne_redefinit_la_racine_systeme(
 def test_synthetique_avec_actes_fermes_est_admise(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    assert resultat.code == install.CODE_SUCCES
-    assert resultat.racine.designe_le_systeme is False
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    assert outcome.code == install.CODE_SUCCESS
+    assert outcome.root.is_system_root is False
 
 
 def test_reference_avec_actes_ouverts_est_admise(
@@ -275,10 +275,10 @@ def test_reference_avec_actes_ouverts_est_admise(
     Les actes systeme passent par un double, et les predicats PC6/PC8 sont
     substitues : aucun privilege reel, aucun `useradd` ni `chown` reel.
     """
-    resultat, _, actes = _installer(checkout, systeme, systeme, actes_ouverts=True)
-    assert resultat.code == install.CODE_SUCCES
-    assert resultat.racine.designe_le_systeme is True
-    assert actes.appliques, "le mode reel doit appliquer les actes declares"
+    outcome, _, acts = _installer(checkout, systeme, systeme, acts_allowed=True)
+    assert outcome.code == install.CODE_SUCCESS
+    assert outcome.root.is_system_root is True
+    assert acts.appliques, "le mode reel doit appliquer les actes declares"
 
 
 def test_reference_avec_actes_fermes_est_refusee(
@@ -288,9 +288,9 @@ def test_reference_avec_actes_fermes_est_refusee(
     _peupler(systeme)
     avant = empreinte(systeme)
     interdire_toute_ecriture(monkeypatch)
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, systeme, systeme, actes_ouverts=False)
-    assert "PC2" in str(refus.value)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, systeme, systeme, acts_allowed=False)
+    assert "PC2" in str(refusal.value)
     assert empreinte(systeme) == avant
 
 
@@ -302,9 +302,9 @@ def test_synthetique_avec_actes_ouverts_est_refusee(
     _peupler(synthetique)
     avant = empreinte(synthetique)
     interdire_toute_ecriture(monkeypatch)
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, synthetique, systeme, actes_ouverts=True)
-    assert "PC2" in str(refus.value)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, synthetique, systeme, acts_allowed=True)
+    assert "PC2" in str(refusal.value)
     assert empreinte(synthetique) == avant
 
 
@@ -316,9 +316,9 @@ def test_alias_de_la_racine_de_reference_avec_actes_fermes_est_refuse(
     avant = empreinte(systeme)
     interdire_toute_ecriture(monkeypatch)
     for alias in (systeme / ".", systeme / "opt" / ".."):
-        with pytest.raises(install.RefusPrecondition) as refus:
-            _installer(checkout, alias, systeme, actes_ouverts=False)
-        assert "PC2" in str(refus.value)
+        with pytest.raises(install.PreconditionRefused) as refusal:
+            _installer(checkout, alias, systeme, acts_allowed=False)
+        assert "PC2" in str(refusal.value)
     assert empreinte(systeme) == avant
 
 
@@ -334,12 +334,12 @@ def test_les_quatre_combinaisons_sont_traitees_sans_exception(
         (False, False): "admise",
     }
     obtenu = {}
-    for reelle, racine in ((True, systeme), (False, synthetique)):
+    for reelle, root in ((True, systeme), (False, synthetique)):
         for ouverts in (True, False):
             try:
-                _installer(checkout, racine, systeme, actes_ouverts=ouverts)
+                _installer(checkout, root, systeme, acts_allowed=ouverts)
                 obtenu[(reelle, ouverts)] = "admise"
-            except install.RefusPrecondition:
+            except install.PreconditionRefused:
                 obtenu[(reelle, ouverts)] = "refusee"
     assert obtenu == attendu
 
@@ -351,14 +351,14 @@ def test_les_quatre_combinaisons_sont_traitees_sans_exception(
 
 def test_python_trop_ancien_est_refuse() -> None:
     """L'injection exerce le REFUS, pas son declencheur reel (contrat §5, I2)."""
-    with pytest.raises(install.RefusPrecondition) as refus:
-        install._verifier_version_python((3, 9))
-    assert "PC3" in str(refus.value)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        install._check_python_version((3, 9))
+    assert "PC3" in str(refusal.value)
 
 
 def test_python_courant_est_accepte() -> None:
-    assert sys.version_info[:2] >= install.PYTHON_MINIMAL
-    install._verifier_version_python()
+    assert sys.version_info[:2] >= install.MINIMUM_PYTHON
+    install._check_python_version()
 
 
 def test_python_trop_ancien_ne_produit_aucun_effet(
@@ -374,9 +374,9 @@ def test_python_trop_ancien_ne_produit_aucun_effet(
     _peupler(synthetique)
     avant = empreinte(synthetique)
     interdire_toute_ecriture(monkeypatch)
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, synthetique, systeme, version_python=(3, 9))
-    assert "PC3" in str(refus.value)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, synthetique, systeme, python_version=(3, 9))
+    assert "PC3" in str(refusal.value)
     assert empreinte(synthetique) == avant
 
 
@@ -387,9 +387,9 @@ def test_checkout_absent_est_refuse_sans_effet(
     _peupler(synthetique)
     avant = empreinte(synthetique)
     interdire_toute_ecriture(monkeypatch)
-    with pytest.raises(install.RefusPrecondition) as refus:
+    with pytest.raises(install.PreconditionRefused) as refusal:
         _installer(tmp_path / "nexiste_pas", synthetique, systeme)
-    assert "PC4" in str(refus.value)
+    assert "PC4" in str(refusal.value)
     assert empreinte(synthetique) == avant
 
 
@@ -406,16 +406,16 @@ def test_checkout_incomplet_est_refuse_sans_effet(
     _peupler(synthetique)
     avant = empreinte(synthetique)
     interdire_toute_ecriture(monkeypatch)
-    with pytest.raises(install.RefusPrecondition) as refus:
+    with pytest.raises(install.PreconditionRefused) as refusal:
         _installer(checkout, synthetique, systeme)
-    assert "PC4" in str(refus.value)
-    assert manquant in str(refus.value)
+    assert "PC4" in str(refusal.value)
+    assert manquant in str(refusal.value)
     assert empreinte(synthetique) == avant
 
 
 def test_pc4_n_exige_pas_plus_que_le_contrat() -> None:
     """Le contrat en nomme trois. En exiger davantage durcirait une precondition."""
-    assert install.FICHIERS_REQUIS_DU_CHECKOUT == (
+    assert install.REQUIRED_CHECKOUT_FILES == (
         "pyproject.toml",
         "systemd/boilerack.service",
         "docs/boilerack.example.toml",
@@ -424,15 +424,15 @@ def test_pc4_n_exige_pas_plus_que_le_contrat() -> None:
 
 def test_le_depot_lui_meme_satisfait_pc4() -> None:
     """Garde-fou : la precondition doit accepter le checkout reel de Boilerack."""
-    install._verifier_checkout(RACINE_DEPOT)
+    install._check_checkout(RACINE_DEPOT)
 
 
 def test_racine_inexistante_est_refusee(
     checkout: pathlib.Path, tmp_path: pathlib.Path, systeme: pathlib.Path
 ) -> None:
-    with pytest.raises(install.RefusPrecondition) as refus:
+    with pytest.raises(install.PreconditionRefused) as refusal:
         _installer(checkout, tmp_path / "nexiste" / "pas", systeme)
-    assert "PC5" in str(refus.value)
+    assert "PC5" in str(refusal.value)
 
 
 def test_racine_non_inscriptible_est_refusee_sans_effet(
@@ -449,12 +449,12 @@ def test_racine_non_inscriptible_est_refusee_sans_effet(
     """
     _peupler(synthetique)
     avant = empreinte(synthetique)
-    monkeypatch.setattr(install, "_inscriptible", lambda _chemin: False)
+    monkeypatch.setattr(install, "_is_writable", lambda _chemin: False)
     interdire_toute_ecriture(monkeypatch)
-    with pytest.raises(install.RefusPrecondition) as refus:
+    with pytest.raises(install.PreconditionRefused) as refusal:
         _installer(checkout, synthetique, systeme)
-    assert "PC5" in str(refus.value)
-    assert "inscriptible" in str(refus.value)
+    assert "PC5" in str(refusal.value)
+    assert "inscriptible" in str(refusal.value)
     assert empreinte(synthetique) == avant
 
 
@@ -468,9 +468,9 @@ def test_les_preconditions_precedent_tout_effet(
     une echouerait bruyamment au lieu de passer.
     """
     interdire_toute_ecriture(monkeypatch)
-    for racine, ouverts in ((systeme, False), (synthetique, True)):
-        with pytest.raises(install.RefusPrecondition):
-            _installer(checkout, racine, systeme, actes_ouverts=ouverts)
+    for root, ouverts in ((systeme, False), (synthetique, True)):
+        with pytest.raises(install.PreconditionRefused):
+            _installer(checkout, root, systeme, acts_allowed=ouverts)
 
 
 # ---------------------------------------------------------------------------
@@ -483,29 +483,29 @@ def test_installation_dans_une_racine_vide_produit_l_arborescence(
 ) -> None:
     """P1 : les emplacements de §7.1 et les repertoires de §7.2."""
     _installer(checkout, synthetique, systeme)
-    for relatif in (
-        install.CHEMIN_OPT,
-        install.CHEMIN_ETC,
-        install.CHEMIN_REPERTOIRE_UNITES,
-        install.CHEMIN_VENV,
+    for relative in (
+        install.OPT_PATH,
+        install.ETC_PATH,
+        install.UNIT_DIR_PATH,
+        install.VENV_PATH,
     ):
-        assert (synthetique / relatif).is_dir(), relatif
-    for relatif in (
-        install.CHEMIN_CONFIG,
-        install.CHEMIN_SECRET,
-        install.CHEMIN_UNITE,
-        install.CHEMIN_COMMANDE,
+        assert (synthetique / relative).is_dir(), relative
+    for relative in (
+        install.CONFIG_PATH,
+        install.SECRET_PATH,
+        install.UNIT_PATH,
+        install.COMMAND_PATH,
     ):
-        assert (synthetique / relatif).is_file(), relatif
+        assert (synthetique / relative).is_file(), relative
 
 
 def test_les_chemins_relatifs_correspondent_aux_chemins_absolus_du_contrat() -> None:
     """Sous la racine `/`, les emplacements sont exactement ceux de C12 §4.1."""
-    assert "/" + install.CHEMIN_VENV == "/opt/boilerack/venv"
-    assert "/" + install.CHEMIN_COMMANDE == "/opt/boilerack/venv/bin/boilerack"
-    assert "/" + install.CHEMIN_CONFIG == "/etc/boilerack/boilerack.toml"
-    assert "/" + install.CHEMIN_SECRET == "/etc/boilerack/boilerack.env"
-    assert "/" + install.CHEMIN_UNITE == "/etc/systemd/system/boilerack.service"
+    assert "/" + install.VENV_PATH == "/opt/boilerack/venv"
+    assert "/" + install.COMMAND_PATH == "/opt/boilerack/venv/bin/boilerack"
+    assert "/" + install.CONFIG_PATH == "/etc/boilerack/boilerack.toml"
+    assert "/" + install.SECRET_PATH == "/etc/boilerack/boilerack.env"
+    assert "/" + install.UNIT_PATH == "/etc/systemd/system/boilerack.service"
 
 
 def test_aucun_chemin_hors_contrat_n_est_cree(
@@ -526,35 +526,35 @@ def test_configuration_absente_est_copiee_octet_pour_octet(
 ) -> None:
     """P6 : copie byte-identique de l'exemple versionne du checkout."""
     _installer(checkout, synthetique, systeme)
-    source = (checkout / install.SOURCE_CONFIG).read_bytes()
-    assert (synthetique / install.CHEMIN_CONFIG).read_bytes() == source
+    source = (checkout / install.CONFIG_SOURCE).read_bytes()
+    assert (synthetique / install.CONFIG_PATH).read_bytes() == source
 
 
 def test_configuration_existante_n_est_jamais_ecrasee(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """P2 : le CONTENU est souverain, y compris lors d'une reinstallation."""
-    cible = synthetique / install.CHEMIN_CONFIG
-    cible.parent.mkdir(parents=True)
+    target = synthetique / install.CONFIG_PATH
+    target.parent.mkdir(parents=True)
     mien = b"[mqtt]\nhost = \"broker.local\"\n# reglages de l'exploitant\n"
-    cible.write_bytes(mien)
+    target.write_bytes(mien)
 
     _installer(checkout, synthetique, systeme)
-    assert cible.read_bytes() == mien
+    assert target.read_bytes() == mien
     _installer(checkout, synthetique, systeme)
-    assert cible.read_bytes() == mien
+    assert target.read_bytes() == mien
 
 
 def test_preserver_la_configuration_est_un_succes_signale(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """M17 : preserver n'est pas echouer (contrat §9.2)."""
-    cible = synthetique / install.CHEMIN_CONFIG
-    cible.parent.mkdir(parents=True)
-    cible.write_bytes(b"a moi\n")
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    assert resultat.code == install.CODE_SUCCES
-    assert any("preservee" in message for message in resultat.messages)
+    target = synthetique / install.CONFIG_PATH
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"a moi\n")
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    assert outcome.code == install.CODE_SUCCESS
+    assert any("preserved" in message for message in outcome.messages)
 
 
 # ---------------------------------------------------------------------------
@@ -566,8 +566,8 @@ def test_environnement_absent_est_cree_depuis_le_modele(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     _installer(checkout, synthetique, systeme)
-    contenu = (synthetique / install.CHEMIN_SECRET).read_text(encoding="utf-8")
-    assert contenu == install.MODELE_ENVIRONNEMENT
+    content = (synthetique / install.SECRET_PATH).read_text(encoding="utf-8")
+    assert content == install.ENVIRONMENT_TEMPLATE
 
 
 def test_le_modele_ne_definit_aucune_variable() -> None:
@@ -578,16 +578,16 @@ def test_le_modele_ne_definit_aucune_variable() -> None:
     """
     actives = [
         ligne
-        for ligne in install.MODELE_ENVIRONNEMENT.splitlines()
+        for ligne in install.ENVIRONMENT_TEMPLATE.splitlines()
         if ligne.strip() and not ligne.lstrip().startswith("#")
     ]
     assert actives == []
-    assert "BOILERACK_MQTT_PASSWORD" in install.MODELE_ENVIRONNEMENT
+    assert "BOILERACK_MQTT_PASSWORD" in install.ENVIRONMENT_TEMPLATE
 
 
 def test_le_modele_ne_contient_aucune_valeur_ressemblant_a_un_secret() -> None:
     """Contrat §10.1, clause 4 : ni secret reel, ni factice, ni exemple."""
-    for ligne in install.MODELE_ENVIRONNEMENT.splitlines():
+    for ligne in install.ENVIRONMENT_TEMPLATE.splitlines():
         if "BOILERACK_MQTT_PASSWORD" in ligne:
             assert ligne.rstrip().endswith("=")
 
@@ -596,7 +596,7 @@ def test_le_modele_correspond_a_la_variable_du_runtime() -> None:
     """Le nom cite doit etre celui que le programme lit reellement."""
     from boilerack.config import PASSWORD_ENV_VAR
 
-    assert PASSWORD_ENV_VAR in install.MODELE_ENVIRONNEMENT
+    assert PASSWORD_ENV_VAR in install.ENVIRONMENT_TEMPLATE
 
 
 @pytest.mark.parametrize(
@@ -608,21 +608,21 @@ def test_environnement_existant_n_est_jamais_ecrase(
     systeme: pathlib.Path,
 ) -> None:
     """P3 : y compris vide, y compris deja actif, y compris arbitraire."""
-    cible = synthetique / install.CHEMIN_SECRET
-    cible.parent.mkdir(parents=True)
-    cible.write_bytes(existant)
+    target = synthetique / install.SECRET_PATH
+    target.parent.mkdir(parents=True)
+    target.write_bytes(existant)
 
     _installer(checkout, synthetique, systeme)
-    assert cible.read_bytes() == existant
+    assert target.read_bytes() == existant
     _installer(checkout, synthetique, systeme)
-    assert cible.read_bytes() == existant
+    assert target.read_bytes() == existant
 
 
 def test_le_modele_d_environnement_n_est_pas_versionne() -> None:
     """Contrat §10.1, clause 6 : le modele vit INLINE, pas en fichier du depot."""
-    assert install.MODELE_ENVIRONNEMENT
-    for chemin in RACINE_DEPOT.rglob("boilerack.env*"):
-        pytest.fail(f"fichier d'environnement versionne : {chemin}")
+    assert install.ENVIRONMENT_TEMPLATE
+    for path in RACINE_DEPOT.rglob("boilerack.env*"):
+        pytest.fail(f"fichier d'environnement versionne : {path}")
 
 
 # ---------------------------------------------------------------------------
@@ -635,19 +635,19 @@ def test_unite_deposee_octet_pour_octet(
 ) -> None:
     """M6 : sans quoi la validation statique de C12 §13 ne prouverait plus rien."""
     _installer(checkout, synthetique, systeme)
-    source = (checkout / install.SOURCE_UNITE).read_bytes()
-    assert (synthetique / install.CHEMIN_UNITE).read_bytes() == source
+    source = (checkout / install.UNIT_SOURCE).read_bytes()
+    assert (synthetique / install.UNIT_PATH).read_bytes() == source
 
 
 def test_unite_toujours_redeposee_meme_si_modifiee(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """L'unite appartient au programme, pas a l'exploitant (contrat §9.2)."""
-    cible = synthetique / install.CHEMIN_UNITE
-    cible.parent.mkdir(parents=True)
-    cible.write_bytes(b"[Unit]\nDescription=bricolage local\n")
+    target = synthetique / install.UNIT_PATH
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"[Unit]\nDescription=bricolage local\n")
     _installer(checkout, synthetique, systeme)
-    assert cible.read_bytes() == (checkout / install.SOURCE_UNITE).read_bytes()
+    assert target.read_bytes() == (checkout / install.UNIT_SOURCE).read_bytes()
 
 
 def test_le_gabarit_reel_du_depot_est_copie_tel_quel(
@@ -655,11 +655,11 @@ def test_le_gabarit_reel_du_depot_est_copie_tel_quel(
 ) -> None:
     """Exerce la source REELLE du depot, et pas seulement un checkout factice."""
     _installer(RACINE_DEPOT, synthetique, systeme)
-    assert (synthetique / install.CHEMIN_UNITE).read_bytes() == (
-        RACINE_DEPOT / install.SOURCE_UNITE
+    assert (synthetique / install.UNIT_PATH).read_bytes() == (
+        RACINE_DEPOT / install.UNIT_SOURCE
     ).read_bytes()
-    assert (synthetique / install.CHEMIN_CONFIG).read_bytes() == (
-        RACINE_DEPOT / install.SOURCE_CONFIG
+    assert (synthetique / install.CONFIG_PATH).read_bytes() == (
+        RACINE_DEPOT / install.CONFIG_SOURCE
     ).read_bytes()
 
 
@@ -668,33 +668,33 @@ def test_le_gabarit_reel_du_depot_est_copie_tel_quel(
 # ---------------------------------------------------------------------------
 
 
-def _actes(resultat, genre: str) -> dict[str, str]:
-    return {a.cible: a.valeur for a in resultat.actes_systeme if a.genre == genre}
+def _actes(outcome, kind: str) -> dict[str, str]:
+    return {a.target: a.value for a in outcome.system_acts if a.kind == kind}
 
 
 def test_les_metadonnees_contractees_sont_declarees(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """M8 : chaque emplacement de §7 recoit un proprietaire et un mode."""
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    proprietaires = _actes(resultat, "proprietaire")
-    modes = _actes(resultat, "mode")
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    proprietaires = _actes(outcome, "owner")
+    modes = _actes(outcome, "mode")
     attendu = dict(
-        (cible, (prop, mode))
-        for cible, prop, mode in install.METADONNEES_GROUPE_A + install.METADONNEES_GROUPE_B
+        (target, (prop, mode))
+        for target, prop, mode in install.METADATA_GROUP_A + install.METADATA_GROUP_B
     )
-    for cible, (prop, mode) in attendu.items():
-        assert proprietaires[cible] == prop, cible
-        assert modes[cible] == mode, cible
+    for target, (prop, mode) in attendu.items():
+        assert proprietaires[target] == prop, target
+        assert modes[target] == mode, target
 
 
 def test_l_identite_est_declaree(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    assert _actes(resultat, "groupe") == {install.GROUPE: "cree si absent"}
-    assert _actes(resultat, "utilisateur") == {
-        install.UTILISATEUR: install.SHELL_NON_RESOLU
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    assert _actes(outcome, "group") == {install.GROUP: "created if absent"}
+    assert _actes(outcome, "user") == {
+        install.USER: install.SHELL_UNRESOLVED
     }
 
 
@@ -705,10 +705,10 @@ def test_le_mode_synthetique_n_execute_aucun_acte_systeme(
     """P8 : ils sont DECLARES, jamais appliques."""
     interdire_les_actes_systeme(monkeypatch)
     double_actes = DoubleActes()
-    resultat, _, _ = _installer(
+    outcome, _, _ = _installer(
         checkout, synthetique, systeme, double_actes=double_actes
     )
-    assert resultat.actes_systeme
+    assert outcome.system_acts
     assert double_actes.lots == [], "aucun acte ne doit etre applique en synthetique"
 
 
@@ -716,11 +716,11 @@ def test_le_mode_reel_applique_les_actes_declares(
     mode_reel, checkout: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """Le double enregistre ; rien n'est execute sur la machine de developpement."""
-    resultat, _, double_actes = _installer(
-        checkout, systeme, systeme, actes_ouverts=True
+    outcome, _, double_actes = _installer(
+        checkout, systeme, systeme, acts_allowed=True
     )
-    assert {a.cible for a in double_actes.appliques} == {
-        a.cible for a in resultat.actes_systeme
+    assert {a.target for a in double_actes.appliques} == {
+        a.target for a in outcome.system_acts
     }
 
 
@@ -732,41 +732,41 @@ def test_les_metadonnees_sont_reappliquees_aux_fichiers_existants(
     Le CONTENU est preserve, les METADONNEES sont reappliquees. Sans cette
     preuve, un installateur qui n'en reappliquerait aucune passerait P2 et P3.
     """
-    for relatif, contenu in (
-        (install.CHEMIN_CONFIG, b"a moi\n"),
-        (install.CHEMIN_SECRET, b"a moi aussi\n"),
+    for relative, content in (
+        (install.CONFIG_PATH, b"a moi\n"),
+        (install.SECRET_PATH, b"a moi aussi\n"),
     ):
-        cible = synthetique / relatif
-        cible.parent.mkdir(parents=True, exist_ok=True)
-        cible.write_bytes(contenu)
+        target = synthetique / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
 
     avant = contenus(synthetique)
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
 
-    for relatif in (install.CHEMIN_CONFIG, install.CHEMIN_SECRET):
-        assert contenus(synthetique)[relatif] == avant[relatif], "contenu preserve"
-        assert _actes(resultat, "proprietaire")[relatif] == "root:boilerack"
-        assert _actes(resultat, "mode")[relatif] == "0640"
+    for relative in (install.CONFIG_PATH, install.SECRET_PATH):
+        assert contenus(synthetique)[relative] == avant[relative], "contenu preserve"
+        assert _actes(outcome, "owner")[relative] == "root:boilerack"
+        assert _actes(outcome, "mode")[relative] == "0640"
 
 
 def test_les_modes_du_groupe_b_sont_ceux_du_contrat() -> None:
     """P17 : C13 §7.2 fixe `0755` pour les deux emplacements, proprietaire `root`."""
-    assert install.METADONNEES_GROUPE_B == (
-        (install.CHEMIN_VENV, "root", "0755"),
-        (install.CHEMIN_COMMANDE, "root", "0755"),
+    assert install.METADATA_GROUP_B == (
+        (install.VENV_PATH, "root", "0755"),
+        (install.COMMAND_PATH, "root", "0755"),
     )
 
 
 def test_tous_les_modes_contractes_sont_numeriques() -> None:
     """P17 : aucun mode n'est ecrit en toutes lettres, donc tous sont applicables."""
-    for cible, _prop, mode in install.METADONNEES_GROUPE_A + install.METADONNEES_GROUPE_B:
-        assert mode.isdigit(), cible
+    for target, _prop, mode in install.METADATA_GROUP_A + install.METADATA_GROUP_B:
+        assert mode.isdigit(), target
         int(mode, 8)
 
 
 def test_les_modes_du_groupe_b_laissent_les_autres_lire_et_traverser() -> None:
     """P17 : C12 §12 exige que le service, ni root ni membre de root, execute."""
-    for _cible, _prop, mode in install.METADONNEES_GROUPE_B:
+    for _cible, _prop, mode in install.METADATA_GROUP_B:
         autres = int(mode, 8) & 0o7
         assert autres & 0o4, "lecture pour les autres"
         assert autres & 0o1, "traversee ou execution pour les autres"
@@ -774,9 +774,9 @@ def test_les_modes_du_groupe_b_laissent_les_autres_lire_et_traverser() -> None:
 
 def test_le_groupe_des_cibles_du_venv_reste_non_fixe() -> None:
     """C12 ne nomme que `root` : inventer un groupe ajouterait une regle."""
-    for _cible, proprietaire, _mode in install.METADONNEES_GROUPE_B:
-        assert proprietaire == "root"
-        assert ":" not in proprietaire
+    for _cible, owner, _mode in install.METADATA_GROUP_B:
+        assert owner == "root"
+        assert ":" not in owner
 
 
 # ---------------------------------------------------------------------------
@@ -791,13 +791,13 @@ def test_au_moment_de_l_etape_venv_tout_le_groupe_a_est_deja_pose(
     double = DoubleVenv(synthetique)
     _installer(checkout, synthetique, systeme, double_venv=double)
     assert double.appele
-    presents = {entree[0] for entree in double.empreinte_a_l_appel}
-    for relatif in (
-        install.CHEMIN_OPT, install.CHEMIN_ETC, install.CHEMIN_REPERTOIRE_UNITES,
-        install.CHEMIN_CONFIG, install.CHEMIN_SECRET, install.CHEMIN_UNITE,
+    presents = {entry[0] for entry in double.empreinte_a_l_appel}
+    for relative in (
+        install.OPT_PATH, install.ETC_PATH, install.UNIT_DIR_PATH,
+        install.CONFIG_PATH, install.SECRET_PATH, install.UNIT_PATH,
     ):
-        assert relatif in presents, relatif
-    assert install.CHEMIN_VENV not in presents, "le venv ne doit pas exister encore"
+        assert relative in presents, relative
+    assert install.VENV_PATH not in presents, "le venv ne doit pas exister encore"
 
 
 def test_les_metadonnees_du_groupe_b_ne_sont_posees_qu_apres_le_venv(
@@ -806,26 +806,26 @@ def test_les_metadonnees_du_groupe_b_ne_sont_posees_qu_apres_le_venv(
     """M18 : le groupe B ne peut pas porter sur un venv qui n'existe pas."""
     double_actes = DoubleActes()
     _installer(
-        checkout, systeme, systeme, actes_ouverts=True, double_actes=double_actes
+        checkout, systeme, systeme, acts_allowed=True, double_actes=double_actes
     )
     assert len(double_actes.lots) == 2, "deux poses distinctes, pas une seule"
-    premier = {a.cible for a in double_actes.lots[0]}
-    second = {a.cible for a in double_actes.lots[1]}
-    assert install.CHEMIN_VENV not in premier
-    assert second == {install.CHEMIN_VENV, install.CHEMIN_COMMANDE}
+    premier = {a.target for a in double_actes.lots[0]}
+    second = {a.target for a in double_actes.lots[1]}
+    assert install.VENV_PATH not in premier
+    assert second == {install.VENV_PATH, install.COMMAND_PATH}
 
 
 def test_l_ancien_venv_est_detruit_avant_l_appel_de_construction(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """La destruction precede la construction, et elle est reelle."""
-    venv = synthetique / install.CHEMIN_VENV
+    venv = synthetique / install.VENV_PATH
     venv.mkdir(parents=True)
     (venv / "MARQUEUR_ETRANGER").write_bytes(b"x\n")
     double = DoubleVenv(synthetique)
     _installer(checkout, synthetique, systeme, double_venv=double)
-    presents = {entree[0] for entree in double.empreinte_a_l_appel}
-    assert not any(chemin.startswith(install.CHEMIN_VENV) for chemin in presents)
+    presents = {entry[0] for entry in double.empreinte_a_l_appel}
+    assert not any(path.startswith(install.VENV_PATH) for path in presents)
 
 
 # ---------------------------------------------------------------------------
@@ -838,13 +838,13 @@ def test_le_venv_est_detruit_puis_recree(
 ) -> None:
     """M5 : un marqueur etranger ne survit pas a une reinstallation."""
     _installer(checkout, synthetique, systeme)
-    marqueur = synthetique / install.CHEMIN_VENV / "MARQUEUR_ETRANGER"
+    marqueur = synthetique / install.VENV_PATH / "MARQUEUR_ETRANGER"
     marqueur.write_bytes(b"survivrai-je ?\n")
     assert marqueur.exists()
 
     _installer(checkout, synthetique, systeme)
     assert not marqueur.exists()
-    assert (synthetique / install.CHEMIN_COMMANDE).is_file()
+    assert (synthetique / install.COMMAND_PATH).is_file()
 
 
 def test_l_echec_de_l_etape_venv_laisse_le_reste_en_place(
@@ -856,9 +856,9 @@ def test_l_echec_de_l_etape_venv_laisse_le_reste_en_place(
             checkout, synthetique, systeme,
             double_venv=DoubleVenv(synthetique, echouer=True),
         )
-    assert (synthetique / install.CHEMIN_CONFIG).is_file()
-    assert (synthetique / install.CHEMIN_SECRET).is_file()
-    assert (synthetique / install.CHEMIN_UNITE).is_file()
+    assert (synthetique / install.CONFIG_PATH).is_file()
+    assert (synthetique / install.SECRET_PATH).is_file()
+    assert (synthetique / install.UNIT_PATH).is_file()
 
 
 def test_aucun_acte_du_groupe_b_si_le_venv_echoue(
@@ -868,12 +868,12 @@ def test_aucun_acte_du_groupe_b_si_le_venv_echoue(
     double_actes = DoubleActes()
     with pytest.raises(RuntimeError):
         _installer(
-            checkout, systeme, systeme, actes_ouverts=True,
+            checkout, systeme, systeme, acts_allowed=True,
             double_venv=DoubleVenv(systeme, echouer=True),
             double_actes=double_actes,
         )
     assert len(double_actes.lots) == 1
-    assert install.CHEMIN_VENV not in {a.cible for a in double_actes.appliques}
+    assert install.VENV_PATH not in {a.target for a in double_actes.appliques}
 
 
 def test_une_relance_apres_echec_du_venv_reussit(
@@ -885,9 +885,9 @@ def test_une_relance_apres_echec_du_venv_reussit(
             checkout, synthetique, systeme,
             double_venv=DoubleVenv(synthetique, echouer=True),
         )
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    assert resultat.code == install.CODE_SUCCES
-    assert (synthetique / install.CHEMIN_COMMANDE).is_file()
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    assert outcome.code == install.CODE_SUCCESS
+    assert (synthetique / install.COMMAND_PATH).is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -903,9 +903,9 @@ def test_seconde_installation_idempotente(
     empreinte_1 = empreinte(synthetique)
 
     second, _, _ = _installer(checkout, synthetique, systeme)
-    assert second.code == install.CODE_SUCCES
+    assert second.code == install.CODE_SUCCESS
     assert empreinte(synthetique) == empreinte_1
-    assert second.actes_systeme == premier.actes_systeme
+    assert second.system_acts == premier.system_acts
 
 
 def test_troisieme_installation_reste_stable(
@@ -928,36 +928,36 @@ def test_desinstallation_supprime_le_programme_et_preserve_l_exploitant(
 ) -> None:
     """M10 et M11 : le contenu de l'exploitant et l'identite survivent."""
     _installer(checkout, synthetique, systeme)
-    config = (synthetique / install.CHEMIN_CONFIG).read_bytes()
-    secret = (synthetique / install.CHEMIN_SECRET).read_bytes()
+    config = (synthetique / install.CONFIG_PATH).read_bytes()
+    secret = (synthetique / install.SECRET_PATH).read_bytes()
 
-    resultat = install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    outcome = install.uninstall(root=synthetique, system_root=systeme)
 
-    assert resultat.code == install.CODE_SUCCES
-    assert not (synthetique / install.CHEMIN_OPT).exists()
-    assert not (synthetique / install.CHEMIN_UNITE).exists()
-    assert (synthetique / install.CHEMIN_ETC).is_dir()
-    assert (synthetique / install.CHEMIN_CONFIG).read_bytes() == config
-    assert (synthetique / install.CHEMIN_SECRET).read_bytes() == secret
-    assert resultat.actes_systeme == (), "aucune suppression d'identite"
+    assert outcome.code == install.CODE_SUCCESS
+    assert not (synthetique / install.OPT_PATH).exists()
+    assert not (synthetique / install.UNIT_PATH).exists()
+    assert (synthetique / install.ETC_PATH).is_dir()
+    assert (synthetique / install.CONFIG_PATH).read_bytes() == config
+    assert (synthetique / install.SECRET_PATH).read_bytes() == secret
+    assert outcome.system_acts == (), "aucune suppression d'identite"
 
 
 def test_desinstallation_idempotente(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     _installer(checkout, synthetique, systeme)
-    install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    install.uninstall(root=synthetique, system_root=systeme)
     apres = empreinte(synthetique)
-    second = install.desinstaller(racine=synthetique, racine_systeme=systeme)
-    assert second.code == install.CODE_SUCCES
+    second = install.uninstall(root=synthetique, system_root=systeme)
+    assert second.code == install.CODE_SUCCESS
     assert empreinte(synthetique) == apres
 
 
 def test_desinstallation_sur_racine_vierge_reussit(
     synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
-    resultat = install.desinstaller(racine=synthetique, racine_systeme=systeme)
-    assert resultat.code == install.CODE_SUCCES
+    outcome = install.uninstall(root=synthetique, system_root=systeme)
+    assert outcome.code == install.CODE_SUCCESS
 
 
 def test_desinstallation_refuse_si_un_fichier_occupe_le_chemin_d_activation(
@@ -965,17 +965,17 @@ def test_desinstallation_refuse_si_un_fichier_occupe_le_chemin_d_activation(
 ) -> None:
     """M12, cas du fichier ordinaire — refus AVANT toute suppression."""
     _installer(checkout, synthetique, systeme)
-    lien = synthetique / install.CHEMIN_LIEN_ACTIVATION
-    lien.parent.mkdir(parents=True, exist_ok=True)
-    lien.write_bytes(b"")
+    link = synthetique / install.ENABLE_LINK_PATH
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.write_bytes(b"")
     avant = empreinte(synthetique)
 
-    with pytest.raises(install.RefusPrecondition) as refus:
-        install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        install.uninstall(root=synthetique, system_root=systeme)
 
-    assert "systemctl disable" in str(refus.value)
+    assert "systemctl disable" in str(refusal.value)
     assert empreinte(synthetique) == avant
-    assert (synthetique / install.CHEMIN_OPT).is_dir(), "rien ne doit avoir ete supprime"
+    assert (synthetique / install.OPT_PATH).is_dir(), "rien ne doit avoir ete supprime"
 
 
 def test_desinstallation_refuse_sur_un_lien_symbolique_pendant(
@@ -986,16 +986,16 @@ def test_desinstallation_refuse_sur_un_lien_symbolique_pendant(
     if not liens_symboliques_disponibles(tmp_path):
         pytest.skip("creation de lien symbolique indisponible sur cette plateforme")
     _installer(checkout, synthetique, systeme)
-    lien = synthetique / install.CHEMIN_LIEN_ACTIVATION
-    lien.parent.mkdir(parents=True, exist_ok=True)
-    lien.symlink_to(synthetique / "cible" / "absente.service")
+    link = synthetique / install.ENABLE_LINK_PATH
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(synthetique / "target" / "absente.service")
 
-    assert lien.exists() is False, "la cible doit bien etre absente"
-    assert install.entree_existe(lien) is True
+    assert link.exists() is False, "la cible doit bien etre absente"
+    assert install.entry_exists(link) is True
 
     avant = empreinte(synthetique)
-    with pytest.raises(install.RefusPrecondition):
-        install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    with pytest.raises(install.PreconditionRefused):
+        install.uninstall(root=synthetique, system_root=systeme)
     assert empreinte(synthetique) == avant
 
 
@@ -1013,16 +1013,16 @@ def test_la_garde_n_utilise_pas_une_primitive_qui_suit_les_liens() -> None:
 def test_systemctl_ne_figure_que_dans_des_valeurs_restituees() -> None:
     """M9, sur les VALEURS du module plutot que sur son texte."""
     valeurs: set[str] = set()
-    for nom, valeur in vars(install).items():
-        if nom.startswith("__"):
+    for name, value in vars(install).items():
+        if name.startswith("__"):
             continue
-        if isinstance(valeur, str):
-            valeurs.add(valeur)
-        elif isinstance(valeur, tuple):
-            valeurs.update(v for v in valeur if isinstance(v, str))
+        if isinstance(value, str):
+            valeurs.add(value)
+        elif isinstance(value, tuple):
+            valeurs.update(v for v in value if isinstance(v, str))
 
     porteuses = {v for v in valeurs if "systemctl" in v}
-    assert porteuses == set(install.ACTES_HUMAINS_INSTALLATION) | {
+    assert porteuses == set(install.HUMAN_STEPS_INSTALL) | {
         "systemctl disable --now boilerack.service"
     }
 
@@ -1038,8 +1038,8 @@ def test_aucun_processus_n_est_lance_en_mode_synthetique(
     """
     espion = espionner_les_processus(monkeypatch)
     _installer(checkout, synthetique, systeme)
-    install.desinstaller(racine=synthetique, racine_systeme=systeme)
-    assert espion.commandes == []
+    install.uninstall(root=synthetique, system_root=systeme)
+    assert espion.cmds == []
 
 
 def test_le_seul_executable_lance_appartient_au_venv() -> None:
@@ -1059,7 +1059,7 @@ def test_le_seul_executable_lance_appartient_au_venv() -> None:
 
 def test_les_actes_humains_de_l_installation_sont_les_trois_du_contrat() -> None:
     """M16 : `daemon-reload` est PREMIER, et les trois sont restitues."""
-    assert install.ACTES_HUMAINS_INSTALLATION == (
+    assert install.HUMAN_STEPS_INSTALL == (
         "systemctl daemon-reload",
         "systemctl enable boilerack.service",
         "systemctl start boilerack.service",
@@ -1069,15 +1069,15 @@ def test_les_actes_humains_de_l_installation_sont_les_trois_du_contrat() -> None
 def test_les_actes_humains_de_la_desinstallation(
     synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
-    resultat = install.desinstaller(racine=synthetique, racine_systeme=systeme)
-    assert resultat.actes_humains == ("systemctl daemon-reload",)
+    outcome = install.uninstall(root=synthetique, system_root=systeme)
+    assert outcome.human_steps == ("systemctl daemon-reload",)
 
 
 def test_le_modele_d_acte_reste_minimal() -> None:
     """Ni hierarchie, ni moteur d'execution : trois champs et rien d'autre."""
-    acte = install.ActeSysteme(genre="mode", cible="/etc/boilerack", valeur="0750")
-    assert (acte.genre, acte.cible, acte.valeur) == ("mode", "/etc/boilerack", "0750")
-    assert install.ActeSysteme.__mro__[1:] == (object,)
+    act = install.SystemAct(kind="mode", target="/etc/boilerack", value="0750")
+    assert (act.kind, act.target, act.value) == ("mode", "/etc/boilerack", "0750")
+    assert install.SystemAct.__mro__[1:] == (object,)
 
 
 # ---------------------------------------------------------------------------
@@ -1094,9 +1094,9 @@ def _sous_commandes() -> argparse._SubParsersAction:
     ][0]
 
 
-def _options(nom: str) -> set[str]:
+def _options(name: str) -> set[str]:
     chaines: set[str] = set()
-    for action in _sous_commandes().choices[nom]._actions:
+    for action in _sous_commandes().choices[name]._actions:
         chaines.update(action.option_strings)
     return chaines
 
@@ -1132,40 +1132,40 @@ def test_install_sans_root_est_refuse() -> None:
     """M20 : aucune valeur par defaut, donc aucune invocation par omission."""
     with pytest.raises(SystemExit) as sortie:
         install.main(["install", "--checkout", "."])
-    assert sortie.value.code == install.CODE_REFUS
+    assert sortie.value.code == install.CODE_REFUSED
 
 
 def test_uninstall_sans_root_est_refuse() -> None:
     with pytest.raises(SystemExit) as sortie:
         install.main(["uninstall"])
-    assert sortie.value.code == install.CODE_REFUS
+    assert sortie.value.code == install.CODE_REFUSED
 
 
 def test_install_sans_checkout_est_refuse(synthetique: pathlib.Path) -> None:
     with pytest.raises(SystemExit) as sortie:
         install.main(["install", "--root", str(synthetique)])
-    assert sortie.value.code == install.CODE_REFUS
+    assert sortie.value.code == install.CODE_REFUSED
 
 
 def test_commande_inconnue_est_refusee() -> None:
     with pytest.raises(SystemExit) as sortie:
         install.main(["deploy", "--root", "/tmp"])
-    assert sortie.value.code == install.CODE_REFUS
+    assert sortie.value.code == install.CODE_REFUSED
 
 
 def test_aucune_commande_est_refusee() -> None:
     with pytest.raises(SystemExit) as sortie:
         install.main([])
-    assert sortie.value.code == install.CODE_REFUS
+    assert sortie.value.code == install.CODE_REFUSED
 
 
 def test_la_racine_n_a_aucune_valeur_par_defaut() -> None:
     """M20, preuve directe sur l'analyseur plutot que sur son comportement."""
-    sous = _sous_commandes()
-    for nom in ("install", "uninstall"):
-        racine = {a.dest: a for a in sous.choices[nom]._actions}["root"]
-        assert racine.required is True
-        assert racine.default is None
+    subparsers = _sous_commandes()
+    for name in ("install", "uninstall"):
+        root = {a.dest: a for a in subparsers.choices[name]._actions}["root"]
+        assert root.required is True
+        assert root.default is None
 
 
 def test_allow_system_acts_est_ferme_par_defaut(
@@ -1192,12 +1192,12 @@ def test_main_installe_de_bout_en_bout(
 ) -> None:
     code = install.main(
         ["install", "--checkout", str(checkout), "--root", str(synthetique)],
-        racine_systeme=systeme,
-        construire_venv=DoubleVenv(synthetique),
-        appliquer_actes=DoubleActes(),
+        system_root=systeme,
+        build_venv=DoubleVenv(synthetique),
+        apply_acts=DoubleActes(),
     )
-    assert code == install.CODE_SUCCES
-    assert (synthetique / install.CHEMIN_UNITE).is_file()
+    assert code == install.CODE_SUCCESS
+    assert (synthetique / install.UNIT_PATH).is_file()
 
 
 def test_main_desinstalle_de_bout_en_bout(
@@ -1208,12 +1208,12 @@ def test_main_desinstalle_de_bout_en_bout(
     capsys.readouterr()
 
     code = install.main(
-        ["uninstall", "--root", str(synthetique)], racine_systeme=systeme
+        ["uninstall", "--root", str(synthetique)], system_root=systeme
     )
 
-    assert code == install.CODE_SUCCES
-    assert not (synthetique / install.CHEMIN_OPT).exists()
-    assert (synthetique / install.CHEMIN_CONFIG).is_file()
+    assert code == install.CODE_SUCCESS
+    assert not (synthetique / install.OPT_PATH).exists()
+    assert (synthetique / install.CONFIG_PATH).is_file()
     assert "systemctl daemon-reload" in capsys.readouterr().out
 
 
@@ -1224,9 +1224,9 @@ def test_main_uninstall_refuse_la_combinaison_interdite(
     avant = empreinte(synthetique)
     code = install.main(
         ["uninstall", "--root", str(synthetique), "--allow-system-acts"],
-        racine_systeme=systeme,
+        system_root=systeme,
     )
-    assert code == install.CODE_REFUS
+    assert code == install.CODE_REFUSED
     assert empreinte(synthetique) == avant
 
 
@@ -1234,17 +1234,17 @@ def test_main_uninstall_refuse_sur_activation(
     capsys, checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     _installer(checkout, synthetique, systeme)
-    lien = synthetique / install.CHEMIN_LIEN_ACTIVATION
-    lien.parent.mkdir(parents=True, exist_ok=True)
-    lien.write_bytes(b"")
+    link = synthetique / install.ENABLE_LINK_PATH
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.write_bytes(b"")
     avant = empreinte(synthetique)
     capsys.readouterr()
 
     code = install.main(
-        ["uninstall", "--root", str(synthetique)], racine_systeme=systeme
+        ["uninstall", "--root", str(synthetique)], system_root=systeme
     )
 
-    assert code == install.CODE_REFUS
+    assert code == install.CODE_REFUSED
     assert empreinte(synthetique) == avant
     assert "systemctl disable" in capsys.readouterr().err
 
@@ -1254,13 +1254,13 @@ def test_main_rend_deux_et_n_affiche_pas_de_trace(
 ) -> None:
     code = install.main(
         ["install", "--checkout", str(checkout), "--root", str(systeme)],
-        racine_systeme=systeme,
-        construire_venv=DoubleVenv(systeme),
-        appliquer_actes=DoubleActes(),
+        system_root=systeme,
+        build_venv=DoubleVenv(systeme),
+        apply_acts=DoubleActes(),
     )
-    assert code == install.CODE_REFUS
+    assert code == install.CODE_REFUSED
     capture = capsys.readouterr()
-    assert "refus" in capture.err
+    assert "refused:" in capture.err
     assert "Traceback" not in capture.err
 
 
@@ -1269,15 +1269,15 @@ def test_main_restitue_les_actes(
 ) -> None:
     install.main(
         ["install", "--checkout", str(checkout), "--root", str(synthetique)],
-        racine_systeme=systeme,
-        construire_venv=DoubleVenv(synthetique),
-        appliquer_actes=DoubleActes(),
+        system_root=systeme,
+        build_venv=DoubleVenv(synthetique),
+        apply_acts=DoubleActes(),
     )
     sortie = capsys.readouterr().out
-    for commande in install.ACTES_HUMAINS_INSTALLATION:
-        assert commande in sortie
-    assert "declares, non executes" in sortie
-    assert install.CHEMIN_CONFIG in sortie
+    for cmd in install.HUMAN_STEPS_INSTALL:
+        assert cmd in sortie
+    assert "declared, not executed" in sortie
+    assert install.CONFIG_PATH in sortie
 
 
 def test_main_ne_pretend_pas_que_la_configuration_est_prete(
@@ -1286,15 +1286,15 @@ def test_main_ne_pretend_pas_que_la_configuration_est_prete(
     """Contrat §8.4 : l'exemple depose est inutilisable en l'etat."""
     install.main(
         ["install", "--checkout", str(checkout), "--root", str(synthetique)],
-        racine_systeme=systeme,
-        construire_venv=DoubleVenv(synthetique),
-        appliquer_actes=DoubleActes(),
+        system_root=systeme,
+        build_venv=DoubleVenv(synthetique),
+        apply_acts=DoubleActes(),
     )
-    assert "relisez-la avant tout demarrage" in capsys.readouterr().out
+    assert "review it before starting the service" in capsys.readouterr().out
 
 
 def test_la_grille_de_codes_est_celle_du_contrat() -> None:
-    assert (install.CODE_SUCCES, install.CODE_PANNE, install.CODE_REFUS) == (0, 1, 2)
+    assert (install.CODE_SUCCESS, install.CODE_FAILURE, install.CODE_REFUSED) == (0, 1, 2)
 
 
 def test_une_panne_apres_les_preconditions_n_est_pas_traduite(
@@ -1304,9 +1304,9 @@ def test_une_panne_apres_les_preconditions_n_est_pas_traduite(
     with pytest.raises(RuntimeError):
         install.main(
             ["install", "--checkout", str(checkout), "--root", str(synthetique)],
-            racine_systeme=systeme,
-            construire_venv=DoubleVenv(synthetique, echouer=True),
-            appliquer_actes=DoubleActes(),
+            system_root=systeme,
+            build_venv=DoubleVenv(synthetique, echouer=True),
+            apply_acts=DoubleActes(),
         )
 
 
@@ -1368,21 +1368,21 @@ def test_installation_reelle_du_venv_sous_racine_synthetique(
     l'unite deposee designe des chemins absolus qui n'y existent pas — c'est
     voulu (contrat §8.4).
     """
-    racine = tmp_path / "racine_reelle"
-    racine.mkdir()
+    root = tmp_path / "racine_reelle"
+    root.mkdir()
 
-    resultat = install.installer(
+    outcome = install.install(
         checkout=RACINE_DEPOT,
-        racine=racine,
-        racine_systeme=systeme,
-        appliquer_actes=DoubleActes(),
+        root=root,
+        system_root=systeme,
+        apply_acts=DoubleActes(),
     )
-    assert resultat.code == install.CODE_SUCCES
+    assert outcome.code == install.CODE_SUCCESS
 
-    venv = racine / install.CHEMIN_VENV
+    venv = root / install.VENV_PATH
     assert (venv / "pyvenv.cfg").is_file()
-    binaire = "Scripts" if sysconfig.get_platform().startswith("win") else "bin"
-    script = venv / binaire / ("boilerack.exe" if binaire == "Scripts" else "boilerack")
+    bin_dir = "Scripts" if sysconfig.get_platform().startswith("win") else "bin"
+    script = venv / bin_dir / ("boilerack.exe" if bin_dir == "Scripts" else "boilerack")
     assert script.is_file(), f"le script console n'a pas ete cree : {script}"
 
     proc = subprocess.run(
@@ -1393,11 +1393,11 @@ def test_installation_reelle_du_venv_sous_racine_synthetique(
 
     etranger = venv / "MARQUEUR_ETRANGER"
     etranger.write_bytes(b"je ne dois pas survivre\n")
-    install.installer(
+    install.install(
         checkout=RACINE_DEPOT,
-        racine=racine,
-        racine_systeme=systeme,
-        appliquer_actes=DoubleActes(),
+        root=root,
+        system_root=systeme,
+        apply_acts=DoubleActes(),
     )
     assert not etranger.exists(), "la recreation du venv doit tout emporter"
     assert script.is_file()
@@ -1413,16 +1413,16 @@ def test_installation_reelle_du_venv_sous_racine_synthetique(
 UMASK_ANTERIEUR = 0o077
 
 
-def _installer_avec_umask(monkeypatch, checkout, racine, systeme, echouer=False):
+def _installer_avec_umask(monkeypatch, checkout, root, systeme, echouer=False):
     """Installe en substituant un `umask` fidele. Rend (double_umask, double_venv)."""
     double_umask = UmaskDouble(UMASK_ANTERIEUR)
     monkeypatch.setattr(os, "umask", double_umask)
-    double_venv = DoubleVenv(racine, echouer=echouer)
+    double_venv = DoubleVenv(root, echouer=echouer)
     if echouer:
         with pytest.raises(RuntimeError):
-            _installer(checkout, racine, systeme, double_venv=double_venv)
+            _installer(checkout, root, systeme, double_venv=double_venv)
     else:
-        _installer(checkout, racine, systeme, double_venv=double_venv)
+        _installer(checkout, root, systeme, double_venv=double_venv)
     return double_umask, double_venv
 
 
@@ -1434,7 +1434,7 @@ def test_l_umask_est_pose_a_0022_pendant_l_etape_venv(
     double_umask, double_venv = _installer_avec_umask(
         monkeypatch, checkout, synthetique, systeme
     )
-    assert install.UMASK_ETAPE_VENV == 0o022
+    assert install.VENV_STEP_UMASK == 0o022
     assert double_umask.poses[0] == 0o022
     assert double_venv.umask_a_l_appel == 0o022
 
@@ -1444,7 +1444,7 @@ def test_l_umask_anterieur_est_restaure_apres_succes(
     systeme: pathlib.Path,
 ) -> None:
     double_umask, _ = _installer_avec_umask(monkeypatch, checkout, synthetique, systeme)
-    assert double_umask.valeur == UMASK_ANTERIEUR
+    assert double_umask.value == UMASK_ANTERIEUR
     assert double_umask.poses[-1] == UMASK_ANTERIEUR
 
 
@@ -1460,7 +1460,7 @@ def test_l_umask_anterieur_est_restaure_apres_echec(
     double_umask, _ = _installer_avec_umask(
         monkeypatch, checkout, synthetique, systeme, echouer=True
     )
-    assert double_umask.valeur == UMASK_ANTERIEUR
+    assert double_umask.value == UMASK_ANTERIEUR
     assert double_umask.poses[-1] == UMASK_ANTERIEUR
 
 
@@ -1494,8 +1494,8 @@ def test_l_umask_reel_est_effectivement_pose(
         double = DoubleVenv(synthetique)
         _installer(checkout, synthetique, systeme, double_venv=double)
         assert double.umask_a_l_appel == 0o022
-        courant = os.umask(0o077)
-        assert courant == 0o077, "l'umask anterieur doit avoir ete restaure"
+        current_step = os.umask(0o077)
+        assert current_step == 0o077, "l'umask anterieur doit avoir ete restaure"
     finally:
         os.umask(anterieur)
 
@@ -1511,16 +1511,16 @@ def test_pc6_refuse_sans_privileges_et_sans_effet(
     """P21 : refus code 2 AVANT tout effet. Aucun privilege reel n'est demande."""
     _peupler(systeme)
     avant = empreinte(systeme)
-    monkeypatch.setattr(install, "_est_admin_reel", lambda: False)
+    monkeypatch.setattr(install, "_is_real_admin", lambda: False)
     monkeypatch.setattr(
-        install, "_resoudre_shell_non_connectable", lambda: SHELL_FACTICE
+        install, "_resolve_nologin_shell", lambda: SHELL_FACTICE
     )
     interdire_toute_ecriture(monkeypatch)
 
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, systeme, systeme, actes_ouverts=True)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, systeme, systeme, acts_allowed=True)
 
-    assert "PC6" in str(refus.value)
+    assert "PC6" in str(refusal.value)
     assert empreinte(systeme) == avant
 
 
@@ -1529,15 +1529,15 @@ def test_pc6_n_est_pas_evaluee_en_mode_synthetique(
     systeme: pathlib.Path,
 ) -> None:
     """Le mode synthetique n'execute aucun acte privilegie : l'exiger serait faux."""
-    monkeypatch.setattr(install, "_est_admin_reel", lambda: False)
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    assert resultat.code == install.CODE_SUCCES
+    monkeypatch.setattr(install, "_is_real_admin", lambda: False)
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    assert outcome.code == install.CODE_SUCCESS
 
 
 def test_le_predicat_de_privilege_est_faux_hors_posix(monkeypatch) -> None:
     """Hors POSIX, `os.geteuid` n'existe pas et le mode reel n'a pas de sens."""
     monkeypatch.delattr(os, "geteuid", raising=False)
-    assert install._est_admin_reel() is False
+    assert install._is_real_admin() is False
 
 
 # ---------------------------------------------------------------------------
@@ -1548,8 +1548,8 @@ def test_le_predicat_de_privilege_est_faux_hors_posix(monkeypatch) -> None:
 def test_pc8_admet_l_installation_quand_le_shell_est_resolu(
     mode_reel, checkout: pathlib.Path, systeme: pathlib.Path
 ) -> None:
-    resultat, _, _ = _installer(checkout, systeme, systeme, actes_ouverts=True)
-    assert resultat.code == install.CODE_SUCCES
+    outcome, _, _ = _installer(checkout, systeme, systeme, acts_allowed=True)
+    assert outcome.code == install.CODE_SUCCESS
 
 
 def test_pc8_refuse_sans_shell_et_sans_effet(
@@ -1558,14 +1558,14 @@ def test_pc8_refuse_sans_shell_et_sans_effet(
     """P21 : refus code 2 AVANT tout effet."""
     _peupler(systeme)
     avant = empreinte(systeme)
-    monkeypatch.setattr(install, "_est_admin_reel", lambda: True)
-    monkeypatch.setattr(install, "_resoudre_shell_non_connectable", lambda: None)
+    monkeypatch.setattr(install, "_is_real_admin", lambda: True)
+    monkeypatch.setattr(install, "_resolve_nologin_shell", lambda: None)
     interdire_toute_ecriture(monkeypatch)
 
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, systeme, systeme, actes_ouverts=True)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, systeme, systeme, acts_allowed=True)
 
-    assert "PC8" in str(refus.value)
+    assert "PC8" in str(refusal.value)
     assert empreinte(systeme) == avant
 
 
@@ -1573,15 +1573,15 @@ def test_le_shell_resolu_est_celui_transporte_jusqu_a_l_acte(
     mode_reel, checkout: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """Le chemin resolu par PC8 est exactement celui que porte l'acte."""
-    resultat, _, _ = _installer(checkout, systeme, systeme, actes_ouverts=True)
-    assert _actes(resultat, "utilisateur") == {install.UTILISATEUR: SHELL_FACTICE}
+    outcome, _, _ = _installer(checkout, systeme, systeme, acts_allowed=True)
+    assert _actes(outcome, "user") == {install.USER: SHELL_FACTICE}
 
 
 def test_une_seule_resolution_du_shell(
     mode_reel, checkout: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """Aucune seconde recherche divergente apres les preconditions."""
-    _installer(checkout, systeme, systeme, actes_ouverts=True)
+    _installer(checkout, systeme, systeme, acts_allowed=True)
     assert mode_reel["resolution"] == 1
 
 
@@ -1592,7 +1592,7 @@ def test_aucun_chemin_de_shell_absolu_n_est_normatif() -> None:
     comme valeur retenue d'avance : ce qui est rendu est le resultat d'une
     resolution, et son absence fait refuser.
     """
-    assert install._INDICES_DE_RECHERCHE_SHELL == ("/usr/sbin", "/sbin")
+    assert install._SHELL_SEARCH_HINTS == ("/usr/sbin", "/sbin")
     source = CHEMIN_INSTALLATEUR.read_text(encoding="utf-8")
     assert "/usr/sbin/nologin" not in source
     assert "/sbin/nologin" not in source
@@ -1600,14 +1600,14 @@ def test_aucun_chemin_de_shell_absolu_n_est_normatif() -> None:
 
 def test_la_resolution_rend_none_quand_rien_n_est_trouve(monkeypatch) -> None:
     monkeypatch.setattr(install.shutil, "which", lambda *a, **k: None)
-    assert install._resoudre_shell_non_connectable() is None
+    assert install._resolve_nologin_shell() is None
 
 
 def test_la_resolution_rend_le_chemin_trouve(monkeypatch) -> None:
     monkeypatch.setattr(
         install.shutil, "which", lambda *a, **k: "/quelque/part/nologin"
     )
-    assert install._resoudre_shell_non_connectable() == "/quelque/part/nologin"
+    assert install._resolve_nologin_shell() == "/quelque/part/nologin"
 
 
 # ---------------------------------------------------------------------------
@@ -1619,11 +1619,11 @@ class _Executions:
     """Enregistre les commandes au lieu de les executer. Aucun appel systeme."""
 
     def __init__(self, echouer_sur=None) -> None:
-        self.commandes: list[list[str]] = []
+        self.cmds: list[list[str]] = []
         self.echouer_sur = echouer_sur
 
     def __call__(self, args, **kwargs):
-        self.commandes.append([str(a) for a in args])
+        self.cmds.append([str(a) for a in args])
         assert kwargs.get("check") is True, "un echec ne doit jamais etre avale"
         if self.echouer_sur is not None and args[0] == self.echouer_sur:
             raise subprocess.CalledProcessError(1, args)
@@ -1634,26 +1634,26 @@ class _Executions:
         return _Termine()
 
 
-def _appliquer(monkeypatch, actes, racine, presents, echouer_sur=None):
+def _appliquer(monkeypatch, acts, root, presents, echouer_sur=None):
     """Exerce l'applicateur reel avec identite et sous-processus substitues."""
     executions = _Executions(echouer_sur)
     monkeypatch.setattr(install.subprocess, "run", executions)
     monkeypatch.setattr(
-        install, "_identite_existe", lambda genre, nom: genre in presents
+        install, "_identity_exists", lambda kind, name: kind in presents
     )
     monkeypatch.setattr(install.shutil, "chown", lambda *a, **k: None)
     monkeypatch.setattr(install.os, "chmod", lambda *a, **k: None)
-    install._appliquer_actes_reels(actes, racine)
+    install._apply_real_acts(acts, root)
     return executions
 
 
 def _actes_identite(shell: str = "/x/nologin"):
     return (
-        install.ActeSysteme(
-            genre="groupe", cible=install.GROUPE, valeur="cree si absent"
+        install.SystemAct(
+            kind="group", target=install.GROUP, value="created if absent"
         ),
-        install.ActeSysteme(
-            genre="utilisateur", cible=install.UTILISATEUR, valeur=shell
+        install.SystemAct(
+            kind="user", target=install.USER, value=shell
         ),
     )
 
@@ -1662,9 +1662,9 @@ def _actes_identite(shell: str = "/x/nologin"):
     "presents, attendus",
     [
         (set(), ["groupadd", "useradd"]),
-        ({"groupe"}, ["useradd"]),
-        ({"utilisateur"}, ["groupadd"]),
-        ({"groupe", "utilisateur"}, []),
+        ({"group"}, ["useradd"]),
+        ({"user"}, ["groupadd"]),
+        ({"group", "user"}, []),
     ],
 )
 def test_l_identite_n_est_creee_que_si_absente(
@@ -1672,7 +1672,7 @@ def test_l_identite_n_est_creee_que_si_absente(
 ) -> None:
     """P20 : « cree si absent » est constate, pas presume."""
     executions = _appliquer(monkeypatch, _actes_identite(), tmp_path, presents)
-    assert [c[0] for c in executions.commandes] == attendus
+    assert [c[0] for c in executions.cmds] == attendus
 
 
 def test_le_shell_resolu_est_passe_a_useradd(
@@ -1682,19 +1682,19 @@ def test_le_shell_resolu_est_passe_a_useradd(
     executions = _appliquer(
         monkeypatch, _actes_identite("/resolu/nologin"), tmp_path, set()
     )
-    useradd = [c for c in executions.commandes if c[0] == "useradd"][0]
+    useradd = [c for c in executions.cmds if c[0] == "useradd"][0]
     assert "--shell" in useradd
     assert useradd[useradd.index("--shell") + 1] == "/resolu/nologin"
 
 
-@pytest.mark.parametrize("commande", ["groupadd", "useradd"])
+@pytest.mark.parametrize("cmd", ["groupadd", "useradd"])
 def test_l_echec_d_une_creation_necessaire_est_une_panne_explicite(
-    monkeypatch, commande: str, tmp_path: pathlib.Path
+    monkeypatch, cmd: str, tmp_path: pathlib.Path
 ) -> None:
     """P20 : jamais ignore. `check=True`, et l'erreur remonte telle quelle."""
     with pytest.raises(subprocess.CalledProcessError):
         _appliquer(
-            monkeypatch, _actes_identite(), tmp_path, set(), echouer_sur=commande
+            monkeypatch, _actes_identite(), tmp_path, set(), echouer_sur=cmd
         )
 
 
@@ -1702,9 +1702,9 @@ def test_aucune_creation_n_est_tentee_si_l_identite_existe(
     monkeypatch, tmp_path: pathlib.Path
 ) -> None:
     executions = _appliquer(
-        monkeypatch, _actes_identite(), tmp_path, {"groupe", "utilisateur"}
+        monkeypatch, _actes_identite(), tmp_path, {"group", "user"}
     )
-    assert executions.commandes == []
+    assert executions.cmds == []
 
 
 # ---------------------------------------------------------------------------
@@ -1716,15 +1716,15 @@ def test_l_identite_precede_toute_appropriation(
     mode_reel, checkout: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """P20 : un `chown ...:boilerack` echouerait si le groupe n'existait pas."""
-    resultat, _, _ = _installer(checkout, systeme, systeme, actes_ouverts=True)
-    genres = [a.genre for a in resultat.actes_systeme]
+    outcome, _, _ = _installer(checkout, systeme, systeme, acts_allowed=True)
+    genres = [a.kind for a in outcome.system_acts]
     dernier_identite = max(
-        i for i, g in enumerate(genres) if g in ("groupe", "utilisateur")
+        i for i, g in enumerate(genres) if g in ("group", "user")
     )
     premiere_appropriation = min(
         i
-        for i, a in enumerate(resultat.actes_systeme)
-        if a.genre == "proprietaire" and install.GROUPE in a.valeur
+        for i, a in enumerate(outcome.system_acts)
+        if a.kind == "owner" and install.GROUP in a.value
     )
     assert dernier_identite < premiere_appropriation
 
@@ -1735,11 +1735,11 @@ def test_l_ordre_est_conserve_par_l_applicateur(
     """L'ordre declare doit etre celui applique, sans quoi la garantie est vide."""
     double_actes = DoubleActes()
     _installer(
-        checkout, systeme, systeme, actes_ouverts=True, double_actes=double_actes
+        checkout, systeme, systeme, acts_allowed=True, double_actes=double_actes
     )
-    genres = [a.genre for a in double_actes.appliques]
-    assert genres[0] == "groupe"
-    assert genres[1] == "utilisateur"
+    genres = [a.kind for a in double_actes.appliques]
+    assert genres[0] == "group"
+    assert genres[1] == "user"
 
 
 # ---------------------------------------------------------------------------
@@ -1747,11 +1747,11 @@ def test_l_ordre_est_conserve_par_l_applicateur(
 # ---------------------------------------------------------------------------
 
 
-def _hors_racine(tmp_path: pathlib.Path, nom: str) -> pathlib.Path:
-    cible = tmp_path / "hors_racine" / nom
-    cible.mkdir(parents=True)
-    (cible / "TEMOIN").write_bytes(b"je ne dois pas etre supprime\n")
-    return cible
+def _hors_racine(tmp_path: pathlib.Path, name: str) -> pathlib.Path:
+    target = tmp_path / "hors_racine" / name
+    target.mkdir(parents=True)
+    (target / "TEMOIN").write_bytes(b"je ne dois pas etre supprime\n")
+    return target
 
 
 def test_installation_supprime_un_venv_normal(
@@ -1759,8 +1759,8 @@ def test_installation_supprime_un_venv_normal(
 ) -> None:
     """Cas A : cible sous la racine, suppression autorisee."""
     _installer(checkout, synthetique, systeme)
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
-    assert resultat.code == install.CODE_SUCCES
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
+    assert outcome.code == install.CODE_SUCCESS
 
 
 def test_installation_refuse_un_opt_symbolique_vers_l_exterieur(
@@ -1774,12 +1774,12 @@ def test_installation_refuse_un_opt_symbolique_vers_l_exterieur(
     (dehors / "venv").mkdir()
     (dehors / "venv" / "TEMOIN").write_bytes(b"hors racine\n")
     (synthetique / "opt").mkdir(parents=True)
-    (synthetique / install.CHEMIN_OPT).symlink_to(dehors, target_is_directory=True)
+    (synthetique / install.OPT_PATH).symlink_to(dehors, target_is_directory=True)
 
-    with pytest.raises(install.RefusPrecondition) as refus:
+    with pytest.raises(install.PreconditionRefused) as refusal:
         _installer(checkout, synthetique, systeme)
 
-    assert "n'est pas sous la racine" in str(refus.value)
+    assert "is not under root" in str(refusal.value)
     assert (dehors / "venv" / "TEMOIN").is_file(), "rien ne doit avoir ete supprime"
 
 
@@ -1791,10 +1791,10 @@ def test_installation_refuse_un_venv_symbolique_vers_l_exterieur(
     if not liens_symboliques_disponibles(tmp_path):
         pytest.skip("creation de lien symbolique indisponible sur cette plateforme")
     dehors = _hors_racine(tmp_path, "faux_venv")
-    (synthetique / install.CHEMIN_OPT).mkdir(parents=True)
-    (synthetique / install.CHEMIN_VENV).symlink_to(dehors, target_is_directory=True)
+    (synthetique / install.OPT_PATH).mkdir(parents=True)
+    (synthetique / install.VENV_PATH).symlink_to(dehors, target_is_directory=True)
 
-    with pytest.raises(install.RefusPrecondition):
+    with pytest.raises(install.PreconditionRefused):
         _installer(checkout, synthetique, systeme)
 
     assert (dehors / "TEMOIN").is_file()
@@ -1805,10 +1805,10 @@ def test_desinstallation_supprime_un_opt_normal(
 ) -> None:
     """Cas D et F : cibles sous la racine, suppressions autorisees."""
     _installer(checkout, synthetique, systeme)
-    resultat = install.desinstaller(racine=synthetique, racine_systeme=systeme)
-    assert resultat.code == install.CODE_SUCCES
-    assert not (synthetique / install.CHEMIN_OPT).exists()
-    assert not (synthetique / install.CHEMIN_UNITE).exists()
+    outcome = install.uninstall(root=synthetique, system_root=systeme)
+    assert outcome.code == install.CODE_SUCCESS
+    assert not (synthetique / install.OPT_PATH).exists()
+    assert not (synthetique / install.UNIT_PATH).exists()
 
 
 def test_desinstallation_refuse_un_opt_resolu_hors_racine(
@@ -1819,11 +1819,11 @@ def test_desinstallation_refuse_un_opt_resolu_hors_racine(
         pytest.skip("creation de lien symbolique indisponible sur cette plateforme")
     dehors = _hors_racine(tmp_path, "opt_dehors")
     (synthetique / "opt").mkdir(parents=True)
-    (synthetique / install.CHEMIN_OPT).symlink_to(dehors, target_is_directory=True)
+    (synthetique / install.OPT_PATH).symlink_to(dehors, target_is_directory=True)
     avant = empreinte(synthetique)
 
-    with pytest.raises(install.RefusPrecondition):
-        install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    with pytest.raises(install.PreconditionRefused):
+        install.uninstall(root=synthetique, system_root=systeme)
 
     assert empreinte(synthetique) == avant
     assert (dehors / "TEMOIN").is_file()
@@ -1841,27 +1841,27 @@ def test_desinstallation_refuse_une_unite_resolue_hors_racine(
     dehors.mkdir(exist_ok=True)
     ailleurs = dehors / "boilerack.service"
     ailleurs.write_bytes(b"unite hors racine\n")
-    unite = synthetique / install.CHEMIN_UNITE
-    unite.unlink()
-    unite.symlink_to(ailleurs)
+    unit = synthetique / install.UNIT_PATH
+    unit.unlink()
+    unit.symlink_to(ailleurs)
     avant = empreinte(synthetique)
 
-    with pytest.raises(install.RefusPrecondition):
-        install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    with pytest.raises(install.PreconditionRefused):
+        install.uninstall(root=synthetique, system_root=systeme)
 
     assert empreinte(synthetique) == avant
     assert ailleurs.is_file()
-    assert (synthetique / install.CHEMIN_OPT).is_dir(), "aucune suppression partielle"
+    assert (synthetique / install.OPT_PATH).is_dir(), "aucune suppression partielle"
 
 
 def test_la_garde_refuse_la_racine_elle_meme(synthetique: pathlib.Path) -> None:
     """Descendant STRICT : admettre l'egalite autoriserait de supprimer la racine."""
-    with pytest.raises(install.RefusPrecondition):
-        install._verifier_cible_destructive(synthetique, synthetique.resolve())
+    with pytest.raises(install.PreconditionRefused):
+        install._check_destructive_target(synthetique, synthetique.resolve())
 
 
 def test_la_garde_admet_un_descendant_strict(synthetique: pathlib.Path) -> None:
-    install._verifier_cible_destructive(
+    install._check_destructive_target(
         synthetique / "opt" / "boilerack" / "venv", synthetique.resolve()
     )
 
@@ -1880,15 +1880,15 @@ def test_la_garde_venv_laisse_subsister_les_effets_anterieurs(
         pytest.skip("creation de lien symbolique indisponible sur cette plateforme")
     dehors = _hors_racine(tmp_path, "opt_cible")
     (synthetique / "opt").mkdir(parents=True)
-    (synthetique / install.CHEMIN_OPT).symlink_to(dehors, target_is_directory=True)
+    (synthetique / install.OPT_PATH).symlink_to(dehors, target_is_directory=True)
 
-    with pytest.raises(install.RefusPrecondition):
+    with pytest.raises(install.PreconditionRefused):
         _installer(checkout, synthetique, systeme)
 
-    assert (synthetique / install.CHEMIN_ETC).is_dir()
-    assert (synthetique / install.CHEMIN_CONFIG).is_file()
-    assert (synthetique / install.CHEMIN_SECRET).is_file()
-    assert (synthetique / install.CHEMIN_UNITE).is_file()
+    assert (synthetique / install.ETC_PATH).is_dir()
+    assert (synthetique / install.CONFIG_PATH).is_file()
+    assert (synthetique / install.SECRET_PATH).is_file()
+    assert (synthetique / install.UNIT_PATH).is_file()
     assert (dehors / "TEMOIN").is_file(), "aucune suppression hors racine"
 
 
@@ -1901,12 +1901,12 @@ def test_les_cibles_de_metadonnees_sont_exactement_celles_du_contrat(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """P18 : sept emplacements nommes, et aucun autre."""
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
     cibles = {
-        a.cible for a in resultat.actes_systeme if a.genre in ("proprietaire", "mode")
+        a.target for a in outcome.system_acts if a.kind in ("owner", "mode")
     }
     attendues = {
-        c for c, _p, _m in install.METADONNEES_GROUPE_A + install.METADONNEES_GROUPE_B
+        c for c, _p, _m in install.METADATA_GROUP_A + install.METADATA_GROUP_B
     }
     assert cibles == attendues
     assert len(attendues) == 7
@@ -1916,26 +1916,26 @@ def test_aucune_cible_interne_au_venv_hors_la_commande(
     checkout: pathlib.Path, synthetique: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """P18 : rien sous le venv n'est vise, sinon le script console contracte."""
-    resultat, _, _ = _installer(checkout, synthetique, systeme)
+    outcome, _, _ = _installer(checkout, synthetique, systeme)
     internes = {
-        a.cible
-        for a in resultat.actes_systeme
-        if a.cible.startswith(install.CHEMIN_VENV + "/")
+        a.target
+        for a in outcome.system_acts
+        if a.target.startswith(install.VENV_PATH + "/")
     }
-    assert internes == {install.CHEMIN_COMMANDE}
+    assert internes == {install.COMMAND_PATH}
 
 
 def test_aucun_parcours_recursif_dans_l_applicateur() -> None:
     """P18 : ni `walk`, ni `rglob`, ni `glob` dans l'application des metadonnees."""
     arbre = ast.parse(CHEMIN_INSTALLATEUR.read_text(encoding="utf-8"))
     for noeud in ast.walk(arbre):
-        if isinstance(noeud, ast.FunctionDef) and noeud.name == "_appliquer_actes_reels":
+        if isinstance(noeud, ast.FunctionDef) and noeud.name == "_apply_real_acts":
             appels = {
                 fils.attr for fils in ast.walk(noeud) if isinstance(fils, ast.Attribute)
             }
             assert appels & {"walk", "rglob", "glob", "iterdir"} == set()
             return
-    pytest.fail("_appliquer_actes_reels introuvable")
+    pytest.fail("_apply_real_acts introuvable")
 
 
 # ---------------------------------------------------------------------------
@@ -1956,9 +1956,9 @@ class _GardeEspionne:
     def __init__(self) -> None:
         self.cibles: list[pathlib.Path] = []
 
-    def __call__(self, cible, racine):
-        self.cibles.append(pathlib.Path(cible))
-        raise install.RefusPrecondition("refus simule par la garde")
+    def __call__(self, target, root):
+        self.cibles.append(pathlib.Path(target))
+        raise install.PreconditionRefused("refus simule par la garde")
 
 
 def test_la_garde_est_appelee_sur_le_venv_avant_toute_suppression(
@@ -1967,16 +1967,16 @@ def test_la_garde_est_appelee_sur_le_venv_avant_toute_suppression(
 ) -> None:
     """P22, cablage : sans cet appel, l'etape 8 supprimerait sans controle."""
     _installer(checkout, synthetique, systeme)
-    temoin = synthetique / install.CHEMIN_VENV / "TEMOIN"
+    temoin = synthetique / install.VENV_PATH / "TEMOIN"
     temoin.write_bytes(b"je ne dois pas etre supprime\n")
 
     espion = _GardeEspionne()
-    monkeypatch.setattr(install, "_verifier_cible_destructive", espion)
+    monkeypatch.setattr(install, "_check_destructive_target", espion)
 
-    with pytest.raises(install.RefusPrecondition):
+    with pytest.raises(install.PreconditionRefused):
         _installer(checkout, synthetique, systeme)
 
-    assert espion.cibles == [synthetique / install.CHEMIN_VENV]
+    assert espion.cibles == [synthetique / install.VENV_PATH]
     assert temoin.is_file(), "aucune suppression ne doit avoir eu lieu"
 
 
@@ -1989,12 +1989,12 @@ def test_la_garde_est_appelee_sur_les_deux_cibles_de_la_desinstallation(
     avant = empreinte(synthetique)
 
     espion = _GardeEspionne()
-    monkeypatch.setattr(install, "_verifier_cible_destructive", espion)
+    monkeypatch.setattr(install, "_check_destructive_target", espion)
 
-    with pytest.raises(install.RefusPrecondition):
-        install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    with pytest.raises(install.PreconditionRefused):
+        install.uninstall(root=synthetique, system_root=systeme)
 
-    assert espion.cibles == [synthetique / install.CHEMIN_OPT]
+    assert espion.cibles == [synthetique / install.OPT_PATH]
     assert empreinte(synthetique) == avant, "aucune suppression ne doit avoir eu lieu"
 
 
@@ -2009,16 +2009,16 @@ def test_la_garde_couvre_aussi_l_unite_a_la_desinstallation(
     cible soumise.
     """
     _installer(checkout, synthetique, systeme)
-    shutil.rmtree(synthetique / install.CHEMIN_OPT)
+    shutil.rmtree(synthetique / install.OPT_PATH)
     avant = empreinte(synthetique)
 
     espion = _GardeEspionne()
-    monkeypatch.setattr(install, "_verifier_cible_destructive", espion)
+    monkeypatch.setattr(install, "_check_destructive_target", espion)
 
-    with pytest.raises(install.RefusPrecondition):
-        install.desinstaller(racine=synthetique, racine_systeme=systeme)
+    with pytest.raises(install.PreconditionRefused):
+        install.uninstall(root=synthetique, system_root=systeme)
 
-    assert espion.cibles == [synthetique / install.CHEMIN_UNITE]
+    assert espion.cibles == [synthetique / install.UNIT_PATH]
     assert empreinte(synthetique) == avant
 
 
@@ -2036,29 +2036,29 @@ def test_pc6_est_evaluee_avant_la_creation_des_repertoires(
     qu'AUCUN repertoire contractuel n'existe apres coup — ce qui ne serait pas
     vrai si la precondition avait ete evaluee plus tard.
     """
-    monkeypatch.setattr(install, "_est_admin_reel", lambda: False)
+    monkeypatch.setattr(install, "_is_real_admin", lambda: False)
     monkeypatch.setattr(
-        install, "_resoudre_shell_non_connectable", lambda: SHELL_FACTICE
+        install, "_resolve_nologin_shell", lambda: SHELL_FACTICE
     )
 
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, systeme, systeme, actes_ouverts=True)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, systeme, systeme, acts_allowed=True)
 
-    assert "PC6" in str(refus.value)
-    for relatif in (install.CHEMIN_ETC, install.CHEMIN_REPERTOIRE_UNITES):
-        assert not (systeme / relatif).exists(), relatif
+    assert "PC6" in str(refusal.value)
+    for relative in (install.ETC_PATH, install.UNIT_DIR_PATH):
+        assert not (systeme / relative).exists(), relative
 
 
 def test_pc8_est_evaluee_avant_la_creation_des_repertoires(
     monkeypatch, checkout: pathlib.Path, systeme: pathlib.Path
 ) -> None:
     """P21 : meme preuve pour PC8."""
-    monkeypatch.setattr(install, "_est_admin_reel", lambda: True)
-    monkeypatch.setattr(install, "_resoudre_shell_non_connectable", lambda: None)
+    monkeypatch.setattr(install, "_is_real_admin", lambda: True)
+    monkeypatch.setattr(install, "_resolve_nologin_shell", lambda: None)
 
-    with pytest.raises(install.RefusPrecondition) as refus:
-        _installer(checkout, systeme, systeme, actes_ouverts=True)
+    with pytest.raises(install.PreconditionRefused) as refusal:
+        _installer(checkout, systeme, systeme, acts_allowed=True)
 
-    assert "PC8" in str(refus.value)
-    for relatif in (install.CHEMIN_ETC, install.CHEMIN_REPERTOIRE_UNITES):
-        assert not (systeme / relatif).exists(), relatif
+    assert "PC8" in str(refusal.value)
+    for relative in (install.ETC_PATH, install.UNIT_DIR_PATH):
+        assert not (systeme / relative).exists(), relative

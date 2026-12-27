@@ -32,7 +32,7 @@ import pytest
 
 from boilerack.adapters.config import MqttConfig, VclientConfig
 from boilerack.config import ConfigurationError, load_config
-from boilerack.lifecycle import _composer_transaction, _config_mqtt_transactionnelle
+from boilerack.lifecycle import _compose_transaction, _transactional_mqtt_config
 from boilerack.read_surface.config import ReadSurfaceConfig
 from boilerack.read_surface.topics import InvalidMqttTopic
 from boilerack.runtime import (
@@ -79,21 +79,21 @@ def paho_double(monkeypatch):
 
     doubles: list[PahoDouble] = []
 
-    def fabriquer(config):
+    def make(config):
         double = PahoDouble()
         doubles.append(double)
         return double
 
-    monkeypatch.setattr(PahoMqttClient, "_build_client", staticmethod(fabriquer))
+    monkeypatch.setattr(PahoMqttClient, "_build_client", staticmethod(make))
     return doubles
 
 
 def toml(texte: str, tmp_path) -> RuntimeConfig:
     """Charge une configuration TOML depuis un fichier temporaire."""
-    fichier = tmp_path / "boilerack.toml"
+    file = tmp_path / "boilerack.toml"
     entete = '[mqtt]\nhost = "broker.test"\n\n[vclient]\nexecutable = "vclient"\n'
-    fichier.write_text(entete + texte, encoding="utf-8")
-    return load_config(str(fichier))
+    file.write_text(entete + texte, encoding="utf-8")
+    return load_config(str(file))
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +107,7 @@ def test_b1_autorite_absente_ne_compose_rien(paho_double) -> None:
     « Absente » se lit ici au sens ou l'utilisateur ne l'a pas ecrite : le
     defaut de `RuntimeConfig` s'applique, et il est ferme.
     """
-    assert _composer_transaction(config()) is None
+    assert _compose_transaction(config()) is None
     runtime = build_runtime(config(), NeverStop())
     assert runtime.transaction is None
     assert runtime.runner.transaction is None
@@ -116,9 +116,9 @@ def test_b1_autorite_absente_ne_compose_rien(paho_double) -> None:
 def test_b2_autorite_fausse_ne_compose_rien(paho_double) -> None:
     """**B2** — autorite explicitement `false` : aucune composition."""
     ferme = config(transaction_surface=TransactionSurfaceConfig(enabled=False))
-    assert _composer_transaction(ferme) is None
+    assert _compose_transaction(ferme) is None
     runtime = build_runtime(
-        ferme, NeverStop(), transaction_factory=_composer_transaction(ferme)
+        ferme, NeverStop(), transaction_factory=_compose_transaction(ferme)
     )
     assert runtime.transaction is None
     assert runtime.runner.transaction is None
@@ -131,10 +131,10 @@ def test_b3_autorite_vraie_compose_reellement(paho_double) -> None:
     decision dans `lifecycle`, application dans `build_runtime` — sans executer
     le runner ni ouvrir quoi que ce soit.
     """
-    fabrique = _composer_transaction(ouvert())
-    assert fabrique is not None
+    factory = _compose_transaction(ouvert())
+    assert factory is not None
 
-    runtime = build_runtime(ouvert(), NeverStop(), transaction_factory=fabrique)
+    runtime = build_runtime(ouvert(), NeverStop(), transaction_factory=factory)
     assert isinstance(runtime.transaction, TransactionSurface)
     # Exposee dans `Runtime`, ET remise au runner : le meme objet, pas deux.
     assert runtime.runner.transaction is runtime.transaction
@@ -148,7 +148,7 @@ def test_b3_la_fabrique_recoit_le_client_mqtt_unique(paho_double) -> None:
     provoquerait des deconnexions mutuelles en boucle.
     """
     runtime = build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     assert runtime.transaction._mqtt is runtime.publisher._mqtt
     assert runtime.transaction.core._mqtt is runtime.publisher._mqtt
@@ -167,7 +167,7 @@ def test_b3_la_fabrique_recoit_l_horloge_retenue(paho_double) -> None:
         ouvert(),
         NeverStop(),
         clock=horloge,
-        transaction_factory=_composer_transaction(ouvert()),
+        transaction_factory=_compose_transaction(ouvert()),
     )
     assert runtime.transaction.core._clock is horloge
     assert runtime.runner._clock is horloge
@@ -176,7 +176,7 @@ def test_b3_la_fabrique_recoit_l_horloge_retenue(paho_double) -> None:
 def test_b3_la_fabrique_n_est_appelee_qu_une_fois(paho_double) -> None:
     """**B3**, **B12** — un seul appel, donc une seule surface."""
     appels = []
-    reelle = _composer_transaction(ouvert())
+    reelle = _compose_transaction(ouvert())
 
     def espionne(mqtt, clock):
         appels.append((mqtt, clock))
@@ -202,7 +202,7 @@ def test_b3_la_surface_precede_le_runner(paho_double) -> None:
     ferait rougir celle-ci.
     """
     runtime = build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     assert runtime.runner.transaction is runtime.transaction is not None
 
@@ -255,16 +255,16 @@ def _lecteurs_de_l_autorite(modules) -> list[str]:
         return isinstance(noeud, ast.Name) and noeud.id in alias
 
     lecteurs = []
-    for fichier in modules:
-        arbre = ast.parse(fichier.read_text(encoding="utf-8"))
+    for file in modules:
+        arbre = ast.parse(file.read_text(encoding="utf-8"))
 
         # Noms locaux lies a l'autorite : `autorite = config.transaction_surface`.
         alias: set[str] = set()
         for noeud in ast.walk(arbre):
             if isinstance(noeud, ast.Assign) and est_l_autorite(noeud.value, set()):
-                for cible in noeud.targets:
-                    if isinstance(cible, ast.Name):
-                        alias.add(cible.id)
+                for target in noeud.targets:
+                    if isinstance(target, ast.Name):
+                        alias.add(target.id)
 
         for noeud in ast.walk(arbre):
             lit = False
@@ -280,7 +280,7 @@ def _lecteurs_de_l_autorite(modules) -> list[str]:
             ):
                 lit = est_l_autorite(noeud.args[0], alias)
             if lit:
-                lecteurs.append(fichier.name)
+                lecteurs.append(file.name)
                 break
     return sorted(lecteurs)
 
@@ -341,9 +341,9 @@ def test_la_barriere_de_l_autorite_n_est_pas_vacante() -> None:
         "        return composer()\n",
         # Par delegation indirecte a `lifecycle`.
         "def build_runtime(config, stop):\n"
-        "    from boilerack.lifecycle import _composer_transaction\n"
+        "    from boilerack.lifecycle import _compose_transaction\n"
         "    if getattr(config.transaction_surface, 'enabled', False):\n"
-        "        return _composer_transaction(config)(mqtt, clock)\n",
+        "        return _compose_transaction(config)(mqtt, clock)\n",
     ],
 )
 def test_la_barriere_de_l_autorite_voit_une_lecture_deplacee(
@@ -379,12 +379,12 @@ def test_b17_table_vide_donne_ferme(tmp_path) -> None:
     ("litteral", "attendu"), [("false", False), ("true", True)]
 )
 def test_b17_un_booleen_strict_est_accepte(litteral, attendu, tmp_path) -> None:
-    contenu = f"[transaction_surface]\nenabled = {litteral}\n"
-    assert toml(contenu, tmp_path).transaction_surface.enabled is attendu
+    content = f"[transaction_surface]\nenabled = {litteral}\n"
+    assert toml(content, tmp_path).transaction_surface.enabled is attendu
 
 
-@pytest.mark.parametrize("valeur", ["1", "0", '"true"', '"false"', '"yes"', "1.0"])
-def test_b17_aucune_valeur_verite_approchee_n_est_acceptee(valeur, tmp_path) -> None:
+@pytest.mark.parametrize("value", ["1", "0", '"true"', '"false"', '"yes"', "1.0"])
+def test_b17_aucune_valeur_verite_approchee_n_est_acceptee(value, tmp_path) -> None:
     """Booleen STRICT : `1` et `"true"` sont des fautes, jamais des synonymes.
 
     Accepter `1` reviendrait a deviner l'intention de l'utilisateur sur la seule
@@ -392,7 +392,7 @@ def test_b17_aucune_valeur_verite_approchee_n_est_acceptee(valeur, tmp_path) -> 
     depot est celle qui doit tolerer le moins.
     """
     with pytest.raises(ConfigurationError):
-        toml(f"[transaction_surface]\nenabled = {valeur}\n", tmp_path)
+        toml(f"[transaction_surface]\nenabled = {value}\n", tmp_path)
 
 
 def test_b17_une_cle_inconnue_de_la_table_est_refusee(tmp_path) -> None:
@@ -430,8 +430,8 @@ def test_b17_l_exemple_livre_reste_ferme() -> None:
     Le fichier est lu tel qu'il est livre. Si sa table venait a etre
     decommentee, la cle devrait rester `false` — les deux etats sont verifies.
     """
-    chemin = pathlib.Path(__file__).resolve().parents[1] / "docs" / "boilerack.example.toml"
-    texte = chemin.read_text(encoding="utf-8")
+    path = pathlib.Path(__file__).resolve().parents[1] / "docs" / "boilerack.example.toml"
+    texte = path.read_text(encoding="utf-8")
 
     livre = tomllib.loads(texte)
     assert "transaction_surface" not in livre, "l'exemple livre une voie composee"
@@ -455,7 +455,7 @@ _DEFAUTS_DE_BIBLIOTHEQUE = ("boilerack/command", "boilerack/ack")
 
 
 def test_b16_les_topics_derivent_de_la_racine_par_defaut() -> None:
-    derive = _config_mqtt_transactionnelle(config())
+    derive = _transactional_mqtt_config(config())
     assert derive.command_topic == "boiler/command"
     assert derive.ack_topic_prefix == "boiler/ack"
 
@@ -463,7 +463,7 @@ def test_b16_les_topics_derivent_de_la_racine_par_defaut() -> None:
 def test_b16_les_topics_suivent_une_racine_imbriquee() -> None:
     """La racine peut comporter plusieurs segments : les quatre sous-arbres suivent."""
     nichee = config(read_surface=ReadSurfaceConfig(prefix="maison/chaudiere"))
-    derive = _config_mqtt_transactionnelle(nichee)
+    derive = _transactional_mqtt_config(nichee)
     assert derive.command_topic == "maison/chaudiere/command"
     assert derive.ack_topic_prefix == "maison/chaudiere/ack"
 
@@ -476,15 +476,15 @@ def test_b16_aucun_defaut_de_bibliotheque_ne_survit_a_la_composition() -> None:
     DERIVATION et non par defaut. Le test verifie donc que la valeur suit la
     racine, ce qu'un defaut fige ne ferait pas.
     """
-    for racine in ("boiler", "maison/chaudiere", "boilerack"):
-        derive = _config_mqtt_transactionnelle(
-            config(read_surface=ReadSurfaceConfig(prefix=racine))
+    for root in ("boiler", "maison/chaudiere", "boilerack"):
+        derive = _transactional_mqtt_config(
+            config(read_surface=ReadSurfaceConfig(prefix=root))
         )
-        assert derive.command_topic == f"{racine}/command"
-        assert derive.ack_topic_prefix == f"{racine}/ack"
+        assert derive.command_topic == f"{root}/command"
+        assert derive.ack_topic_prefix == f"{root}/ack"
 
     # Et hors de ce cas nomme, les defauts de bibliotheque n'apparaissent pas.
-    derive = _config_mqtt_transactionnelle(config())
+    derive = _transactional_mqtt_config(config())
     assert derive.command_topic not in _DEFAUTS_DE_BIBLIOTHEQUE
     assert derive.ack_topic_prefix not in _DEFAUTS_DE_BIBLIOTHEQUE
 
@@ -501,7 +501,7 @@ def test_b16_une_racine_mal_formee_est_refusee_par_la_validation_existante(
     d'installations voisines.
     """
     with pytest.raises(InvalidMqttTopic):
-        _config_mqtt_transactionnelle(
+        _transactional_mqtt_config(
             config(read_surface=ReadSurfaceConfig(prefix=mauvaise))
         )
 
@@ -514,7 +514,7 @@ def test_b16_la_normalisation_de_la_racine_est_celle_de_la_lecture() -> None:
     un second, sans quoi une meme racine donnerait deux arbres distincts.
     """
     for brute in ("maison//chaudiere", "/maison/chaudiere/"):
-        derive = _config_mqtt_transactionnelle(
+        derive = _transactional_mqtt_config(
             config(read_surface=ReadSurfaceConfig(prefix=brute))
         )
         assert derive.command_topic == "maison/chaudiere/command"
@@ -535,11 +535,11 @@ def test_b19_exactement_deux_champs_different() -> None:
         port=8883,
         client_id="identite-unique",
         keepalive=42,
-        username="utilisateur",
+        username="user",
         password="secret-non-versionne",
         tls=True,
     )
-    derive = _config_mqtt_transactionnelle(config(mqtt=source))
+    derive = _transactional_mqtt_config(config(mqtt=source))
 
     differents = {
         f.name
@@ -567,7 +567,7 @@ def test_b19_le_derive_est_bien_celui_que_recoit_la_surface(paho_double) -> None
     """Le derive n'est pas qu'une fonction testable : c'est celui qui circule."""
     nichee = ouvert(read_surface=ReadSurfaceConfig(prefix="maison/chaudiere"))
     runtime = build_runtime(
-        nichee, NeverStop(), transaction_factory=_composer_transaction(nichee)
+        nichee, NeverStop(), transaction_factory=_compose_transaction(nichee)
     )
     assert runtime.transaction.core._ack_prefix == "maison/chaudiere/ack"
 
@@ -649,7 +649,7 @@ def test_b8_aucun_sous_processus_au_simple_assemblage(paho_double, monkeypatch) 
     monkeypatch.setattr(sp, "check_output", interdit)
 
     runtime = build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     assert runtime.transaction is not None
 
@@ -692,7 +692,7 @@ def test_b9_aucune_ecriture_chaudiere_au_demarrage(paho_double, monkeypatch) -> 
     monkeypatch.setattr(module_ecriture, "VClientCli", EcrivainEspion)
 
     runtime = build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     assert runtime.transaction is not None
     assert ecritures == []
@@ -706,7 +706,7 @@ def test_b9_aucune_connexion_mqtt_au_simple_assemblage(paho_double) -> None:
     pas execute ici.
     """
     build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     assert len(paho_double) == 1
     assert paho_double[0].connected_args is None
@@ -735,9 +735,9 @@ def test_b10_b11_b12_une_seule_piece_de_chaque_est_construite(
 
     comptes = {"profil": 0, "ecrivain": 0, "surface": 0}
 
-    def compter(cle, reel):
+    def compter(key, reel):
         def enveloppe(*a, **kw):
-            comptes[cle] += 1
+            comptes[key] += 1
             return reel(*a, **kw)
 
         return enveloppe
@@ -757,7 +757,7 @@ def test_b10_b11_b12_une_seule_piece_de_chaque_est_construite(
     )
 
     build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     assert comptes == {"profil": 1, "ecrivain": 1, "surface": 1}
 
@@ -767,7 +767,7 @@ def test_b10_le_profil_compose_est_celui_de_production(paho_double) -> None:
     from boilerack.core import build_production_profile
 
     runtime = build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
     attendu = build_production_profile()
     obtenu = runtime.transaction.core._profile
@@ -788,11 +788,11 @@ def test_b18_une_seule_construction_de_paho_dans_tout_le_source() -> None:
     construisant un second client dans `lifecycle`.
     """
     constructions = []
-    for fichier in RACINE.rglob("*.py"):
-        if "__pycache__" in fichier.parts:
+    for file in RACINE.rglob("*.py"):
+        if "__pycache__" in file.parts:
             continue
-        source = fichier.read_text(encoding="utf-8")
-        constructions += [fichier.relative_to(RACINE).as_posix()] * source.count(
+        source = file.read_text(encoding="utf-8")
+        constructions += [file.relative_to(RACINE).as_posix()] * source.count(
             "PahoMqttClient("
         )
     assert constructions == ["runtime.py"]
@@ -811,7 +811,7 @@ def _lieux_de_decision(sources: dict[str, str]) -> list[str]:
     interdit hors sonde jetable.
     """
     trouves = []
-    for nom, source in sources.items():
+    for name, source in sources.items():
         arbre = ast.parse(source)
         alias = {
             a.asname or a.name: a.name
@@ -822,14 +822,14 @@ def _lieux_de_decision(sources: dict[str, str]) -> list[str]:
         for noeud in ast.walk(arbre):
             if not isinstance(noeud, ast.Call):
                 continue
-            cible = noeud.func
+            target = noeud.func
             appele = None
-            if isinstance(cible, ast.Name):
-                appele = alias.get(cible.id, cible.id)
-            elif isinstance(cible, ast.Attribute):
-                appele = cible.attr
+            if isinstance(target, ast.Name):
+                appele = alias.get(target.id, target.id)
+            elif isinstance(target, ast.Attribute):
+                appele = target.attr
             if appele == "build_transaction_surface":
-                trouves.append(nom)
+                trouves.append(name)
     return sorted(trouves)
 
 
@@ -962,7 +962,7 @@ def test_aucun_puits_de_preuve_sans_interrupteur(monkeypatch) -> None:
     monkeypatch.setattr(module_ecriture, "VClientCli", _temoin_d_ecrivain(recus))
 
     build_runtime(
-        ouvert(), NeverStop(), transaction_factory=_composer_transaction(ouvert())
+        ouvert(), NeverStop(), transaction_factory=_compose_transaction(ouvert())
     )
 
     assert recus == [None]
@@ -981,7 +981,7 @@ def test_un_puits_est_construit_quand_l_interrupteur_est_pose(
     monkeypatch.setattr(module_ecriture, "VClientCli", _temoin_d_ecrivain(recus))
 
     config = dataclasses.replace(ouvert(), evidence_dir=str(tmp_path))
-    build_runtime(config, NeverStop(), transaction_factory=_composer_transaction(config))
+    build_runtime(config, NeverStop(), transaction_factory=_compose_transaction(config))
 
     assert len(recus) == 1
     assert isinstance(recus[0], FileEvidenceSink)

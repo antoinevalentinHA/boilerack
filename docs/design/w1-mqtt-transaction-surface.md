@@ -486,6 +486,13 @@ composition (§21, obligation 16).
 
 ### 9.4 Trou signalé — segment de rôle non validé
 
+> **Ajout du 2026-12-26 — trou T10 clos par la version 0.1.0.** Le constat ci-dessous est
+> incomplet : Paho accepte bien un caractère de contrôle, mais **Mosquitto ferme alors la
+> connexion**, et le message QoS 1, réémis à chaque reconnexion, maintient le pont hors
+> ligne. Le défaut était donc plus grave qu'énoncé. Un rôle impropre à former un segment de
+> topic (joker, caractère non imprimable, plus de 64 caractères) est désormais acquitté sur
+> `_unknown`. Les autres cas sont inchangés. Le reste de cette section est laissé tel quel.
+
 **Constat, non clause.** Sur le chemin de **rejet à l'admission**, le segment de
 rôle du topic d'ACK est tiré du champ `role` **brut du payload**, avant toute
 résolution contre le profil (`_topic_role`). Toute chaîne non vide fournie par

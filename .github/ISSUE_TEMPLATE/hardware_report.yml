@@ -1,0 +1,50 @@
+name: Hardware report
+description: It works, or it does not, on my boiler. Readings alone are useful.
+title: "[hardware] "
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        English, Deutsch ou français. Please do not write to your boiler just to fill in this
+        form. Remove passwords, addresses and serial numbers.
+  - type: input
+    id: boiler
+    attributes: {label: Boiler model, placeholder: Vitodens 200-W B2HB}
+    validations: {required: true}
+  - type: input
+    id: controller
+    attributes: {label: Controller and device id, placeholder: "VScotHO1, 20CB"}
+    validations: {required: true}
+  - type: dropdown
+    id: protocol
+    attributes: {label: Protocol in vcontrold, options: [P300, KW, GWG, I do not know]}
+    validations: {required: true}
+  - type: input
+    id: versions
+    attributes: {label: Versions, placeholder: "Boilerack 0.1.0, vcontrold 0.98.12"}
+    validations: {required: true}
+  - type: checkboxes
+    id: reads
+    attributes:
+      label: Readings that match the boiler's own display
+      options:
+        - label: outdoor temperature (getTempA)
+        - label: supply temperature (getTempKist)
+        - label: hot water temperature (getTempWWist)
+        - label: hot water setpoint (getTempWWsoll)
+        - label: heating setpoint (getTempRaumNorSollM1)
+        - label: reduced setpoint (getTempRaumRedSollM1)
+        - label: curve slope (getNeigungM1)
+        - label: curve shift (getNiveauM1)
+        - label: burner (getBrennerStatus)
+  - type: textarea
+    id: writes
+    attributes:
+      label: Writes, only if you already use them
+      description: Role, value, verdict received, and what the boiler displayed.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Output of `vclient -J -c getTempA`, telemetry_status, log lines.

@@ -1,20 +1,19 @@
-"""Double programmable du transport `vcontrold`.
+"""Programmable test double of the `vcontrold` transport.
 
-Un test declare a l'avance la SEQUENCE exacte d'interactions attendues (lectures
-et ecritures), avec pour chacune le resultat a renvoyer et une latence virtuelle
-optionnelle. A l'execution, le double :
+A test declares in advance the exact sequence of expected interactions (reads
+and writes), each with the result to return and an optional virtual latency. At
+run time, the double:
 
-- verifie que chaque appel correspond a l'interaction attendue (operation,
-  commande, et valeur pour les ecritures) ;
-- enregistre tous les appels dans leur ordre exact ;
-- fait echouer immediatement tout appel inattendu ou mal argumente ;
-- simule la latence en faisant avancer une `VirtualClock`, sans attente reelle ;
-- signale les interactions programmees mais jamais consommees.
+- checks that each call matches the expected interaction (operation, command,
+  and value for writes);
+- records all calls in their exact order;
+- immediately fails any unexpected call or wrong argument;
+- simulates latency by advancing a `VirtualClock`, without real waiting;
+- reports interactions that were programmed but never consumed.
 
-Le double ne devine jamais : il ne renvoie aucune valeur par defaut et ne tolere
-aucun appel non prevu. Une operation « bloquee jusqu'au depassement d'un budget »
-se programme simplement comme un resultat `TIMEOUT` assorti d'une latence
-superieure au budget du test.
+The double never guesses: it returns no default value and tolerates no
+unforeseen call. An operation "blocked until a budget is exceeded" is simply
+programmed as a `TIMEOUT` result with a latency greater than the test's budget.
 """
 
 from __future__ import annotations
@@ -31,25 +30,26 @@ from boilerack.transport.vclient import (
 
 
 class FakeVClientError(Exception):
-    """Erreur d'utilisation du double : le test a ete mal ecrit ou l'objet teste
-    n'a pas respecte la sequence attendue."""
+    """Misuse of the double: the test is wrong, or the object under test did not
+    follow the expected sequence.
+    """
 
 
 class UnexpectedCall(FakeVClientError):
-    """Appel non prevu : operation, commande ou valeur inattendue, ou sequence epuisee."""
+    """Unforeseen call: unexpected operation, command or value, or sequence exhausted."""
 
 
 class UnconsumedExpectations(FakeVClientError):
-    """Des interactions programmees n'ont pas ete consommees a la fin du test."""
+    """Programmed interactions were not consumed by the end of the test."""
 
 
 @dataclass(frozen=True)
 class RecordedCall:
-    """Trace d'un appel effectivement recu, dans l'ordre."""
+    """Trace of a call actually received, in order."""
 
-    op: str  # "read" ou "write"
+    op: str  # "read" or "write"
     command: str
-    value: float | None  # renseigne uniquement pour les ecritures
+    value: float | None  # set for writes only
 
 
 @dataclass(frozen=True)
@@ -62,10 +62,10 @@ class _Expectation:
 
 
 class FakeVClient:
-    """Transport factice conforme au protocole `VClient`.
+    """Fake transport conforming to the `VClient` protocol.
 
-    Requiert une `VirtualClock` : toute latence programmee la fait avancer, ce
-    qui garde les tests deterministes et sans attente reelle.
+    Requires a `VirtualClock`: any programmed latency advances it, which keeps
+    tests deterministic and free of real waiting.
     """
 
     def __init__(self, clock: VirtualClock) -> None:
@@ -74,7 +74,7 @@ class FakeVClient:
         self._calls: list[RecordedCall] = []
 
     # ------------------------------------------------------------------
-    # Programmation
+    # Programming
     # ------------------------------------------------------------------
 
     def expect_read(
@@ -85,17 +85,17 @@ class FakeVClient:
         result: ReadResult | None = None,
         latency: float = 0.0,
     ) -> None:
-        """Programme une lecture attendue.
+        """Program an expected read.
 
-        Fournir SOIT `returns` (valeur numerique d'une lecture reussie), SOIT
-        `result` (un `ReadResult` explicite, notamment pour les cas d'erreur).
+        Supply either `returns` (numeric value of a successful read) or
+        `result` (an explicit `ReadResult`, notably for error cases).
         """
         if (returns is None) == (result is None):
             raise FakeVClientError(
-                "expect_read attend exactement l'un de `returns` ou `result`."
+                "expect_read expects exactly one of `returns` or `result`."
             )
         if latency < 0:
-            raise FakeVClientError(f"latence negative interdite : {latency!r}")
+            raise FakeVClientError(f"negative latency not allowed: {latency!r}")
         if result is None:
             result = ReadResult(status=TransportStatus.OK, value=returns)
         self._expectations.append(
@@ -110,13 +110,13 @@ class FakeVClient:
         result: WriteResult | None = None,
         latency: float = 0.0,
     ) -> None:
-        """Programme une ecriture attendue.
+        """Program an expected write.
 
-        Par defaut, l'ecriture reussit au niveau transport. Fournir `result`
-        pour programmer un echec (`DAEMON_UNREACHABLE`, `TIMEOUT`, ...).
+        By default, the write succeeds at transport level. Supply `result` to
+        program a failure (`DAEMON_UNREACHABLE`, `TIMEOUT`, ...).
         """
         if latency < 0:
-            raise FakeVClientError(f"latence negative interdite : {latency!r}")
+            raise FakeVClientError(f"negative latency not allowed: {latency!r}")
         if result is None:
             result = WriteResult(status=TransportStatus.OK)
         self._expectations.append(
@@ -124,7 +124,7 @@ class FakeVClient:
         )
 
     # ------------------------------------------------------------------
-    # Protocole VClient
+    # VClient protocol
     # ------------------------------------------------------------------
 
     def read(self, command: str) -> ReadResult:
@@ -147,25 +147,25 @@ class FakeVClient:
 
     @property
     def calls(self) -> tuple[RecordedCall, ...]:
-        """Tous les appels recus, dans l'ordre exact."""
+        """All calls received, in exact order."""
         return tuple(self._calls)
 
     def unconsumed(self) -> tuple[_Expectation, ...]:
-        """Interactions programmees mais jamais consommees."""
+        """Interactions programmed but never consumed."""
         return tuple(self._expectations)
 
     def assert_all_consumed(self) -> None:
-        """Echoue si des interactions programmees restent inutilisees."""
+        """Fail if programmed interactions remain unused."""
         if self._expectations:
-            restantes = ", ".join(
+            remaining = ", ".join(
                 f"{e.op} {e.command}" for e in self._expectations
             )
             raise UnconsumedExpectations(
-                f"{len(self._expectations)} interaction(s) non consommee(s) : {restantes}"
+                f"{len(self._expectations)} unconsumed interaction(s): {remaining}"
             )
 
     # ------------------------------------------------------------------
-    # Interne
+    # Internal
     # ------------------------------------------------------------------
 
     def _pop_expectation(
@@ -173,18 +173,18 @@ class FakeVClient:
     ) -> _Expectation:
         if not self._expectations:
             raise UnexpectedCall(
-                f"appel inattendu {op} {command!r} : plus aucune interaction programmee"
+                f"unexpected call {op} {command!r}: no programmed interaction left"
             )
         expectation = self._expectations[0]
         if expectation.op != op or expectation.command != command:
             raise UnexpectedCall(
-                f"appel inattendu {op} {command!r} ; "
-                f"attendu {expectation.op} {expectation.command!r}"
+                f"unexpected call {op} {command!r}; "
+                f"expected {expectation.op} {expectation.command!r}"
             )
         if op == "write" and expectation.value != value:
             raise UnexpectedCall(
-                f"argument inattendu pour {command!r} : recu {value!r}, "
-                f"attendu {expectation.value!r}"
+                f"unexpected argument for {command!r}: got {value!r}, "
+                f"expected {expectation.value!r}"
             )
         self._expectations.popleft()
         return expectation

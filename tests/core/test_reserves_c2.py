@@ -21,11 +21,11 @@ from support import START, Harness, message, payload, rid
 
 def test_readresult_ok_exige_valeur_finie() -> None:
     assert ReadResult(TransportStatus.OK, value=21.0).value == 21.0
-    with pytest.raises(ValueError, match="non nulle"):
+    with pytest.raises(ValueError, match="non-None"):
         ReadResult(TransportStatus.OK, value=None)
-    with pytest.raises(ValueError, match="finie"):
+    with pytest.raises(ValueError, match="finite"):
         ReadResult(TransportStatus.OK, value=float("nan"))
-    with pytest.raises(ValueError, match="finie"):
+    with pytest.raises(ValueError, match="finite"):
         ReadResult(TransportStatus.OK, value=float("inf"))
 
 

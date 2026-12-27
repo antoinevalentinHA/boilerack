@@ -58,8 +58,8 @@ def test_sortie_en_octets() -> None:
 
 
 def test_sortie_encodee_utf8_et_purement_ascii() -> None:
-    brut = format_scalar(-12.5)
-    assert brut.decode("utf-8") == brut.decode("ascii")
+    rows = format_scalar(-12.5)
+    assert rows.decode("utf-8") == rows.decode("ascii")
 
 
 # ---------------------------------------------------------------------------
@@ -67,43 +67,43 @@ def test_sortie_encodee_utf8_et_purement_ascii() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_aucune_notation_exponentielle(valeur: float) -> None:
-    texte = _texte(valeur)
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_aucune_notation_exponentielle(value: float) -> None:
+    texte = _texte(value)
     assert "e" not in texte and "E" not in texte
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_aucun_espace(valeur: float) -> None:
-    texte = _texte(valeur)
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_aucun_espace(value: float) -> None:
+    texte = _texte(value)
     assert texte == texte.strip()
     assert " " not in texte
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_aucun_guillemet(valeur: float) -> None:
-    assert '"' not in _texte(valeur) and "'" not in _texte(valeur)
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_aucun_guillemet(value: float) -> None:
+    assert '"' not in _texte(value) and "'" not in _texte(value)
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_aucune_virgule_le_point_est_le_separateur(valeur: float) -> None:
-    assert "," not in _texte(valeur)
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_aucune_virgule_le_point_est_le_separateur(value: float) -> None:
+    assert "," not in _texte(value)
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_aucune_unite_ni_caractere_etranger(valeur: float) -> None:
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_aucune_unite_ni_caractere_etranger(value: float) -> None:
     """Seuls chiffres, point et signe negatif de tete sont admis."""
-    texte = _texte(valeur)
+    texte = _texte(value)
     corps = texte[1:] if texte.startswith("-") else texte
     assert set(corps) <= set("0123456789.")
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_payload_analysable_comme_un_nombre_fini(valeur: float) -> None:
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_payload_analysable_comme_un_nombre_fini(value: float) -> None:
     """« analysable comme un nombre fini » : le tour est exact, sans perte."""
-    relu = float(_texte(valeur))
+    relu = float(_texte(value))
     assert math.isfinite(relu)
-    assert relu == valeur
+    assert relu == value
 
 
 # ---------------------------------------------------------------------------
@@ -144,8 +144,8 @@ def test_zero_negatif_conserve_une_forme_decimale() -> None:
 
 def test_forme_entiere_et_forme_decimale_sont_toutes_deux_admises() -> None:
     """§4.5 : `28` et `28.0` sont conformes. Aucune n'est imposee."""
-    for candidat in ("28", "28.0", "28.000000"):
-        assert float(candidat) == 28.0
+    for candidate_value in ("28", "28.0", "28.000000"):
+        assert float(candidate_value) == 28.0
 
 
 def test_meme_fonction_pour_les_mesures_declarees_entieres() -> None:
@@ -164,14 +164,14 @@ def test_meme_fonction_pour_les_mesures_declarees_entieres() -> None:
 
 
 @pytest.mark.parametrize(
-    "valeur",
+    "value",
     [1e-05, 1e-30, 1e30, 1e300, 5e-324, sys.float_info.min, sys.float_info.max],
 )
 def test_valeurs_rendues_en_exponentielle_par_repr_restent_positionnelles(
-    valeur: float,
+    value: float,
 ) -> None:
-    assert "e" in repr(valeur)  # `repr` seul ne suffirait pas
-    assert "e" not in _texte(valeur)
+    assert "e" in repr(value)  # `repr` seul ne suffirait pas
+    assert "e" not in _texte(value)
 
 
 def test_plus_petit_subnormal_positif() -> None:
@@ -188,14 +188,14 @@ def test_plus_grande_valeur_finie() -> None:
     assert float(texte) == sys.float_info.max
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_longueur_bornee(valeur: float) -> None:
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_longueur_bornee(value: float) -> None:
     """Borne mesuree : 327 caracteres, atteinte par le subnormal negatif.
 
     1 signe + `0.` + 307 zeros + 17 chiffres significatifs. Aucune limite
     artificielle n'est imposee : le contrat n'en fixe aucune.
     """
-    assert len(format_scalar(valeur)) <= 327
+    assert len(format_scalar(value)) <= 327
 
 
 def test_borne_atteinte_par_le_subnormal_negatif() -> None:
@@ -208,28 +208,28 @@ def test_borne_atteinte_par_le_subnormal_negatif() -> None:
 
 
 @pytest.mark.parametrize(
-    "valeur", [float("nan"), float("inf"), float("-inf"), -float("nan")]
+    "value", [float("nan"), float("inf"), float("-inf"), -float("nan")]
 )
-def test_valeurs_non_finies_refusees(valeur: float) -> None:
-    with pytest.raises(ValueError, match="non finie"):
-        format_scalar(valeur)
+def test_valeurs_non_finies_refusees(value: float) -> None:
+    with pytest.raises(ValueError, match="non-finite value"):
+        format_scalar(value)
 
 
-@pytest.mark.parametrize("valeur", [None, "28.0", b"28.0", [28.0], {"v": 1}])
-def test_valeurs_non_numeriques_refusees(valeur: object) -> None:
-    with pytest.raises(ValueError, match="attend un nombre"):
-        format_scalar(valeur)  # type: ignore[arg-type]
+@pytest.mark.parametrize("value", [None, "28.0", b"28.0", [28.0], {"v": 1}])
+def test_valeurs_non_numeriques_refusees(value: object) -> None:
+    with pytest.raises(ValueError, match="expects a number"):
+        format_scalar(value)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("valeur", [True, False])
-def test_booleens_refuses(valeur: bool) -> None:
+@pytest.mark.parametrize("value", [True, False])
+def test_booleens_refuses(value: bool) -> None:
     """`isinstance(True, int)` vaut `True` : le booleen est ecarte explicitement."""
-    with pytest.raises(ValueError, match="attend un nombre"):
-        format_scalar(valeur)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="expects a number"):
+        format_scalar(value)  # type: ignore[arg-type]
 
 
 def test_entier_trop_grand_pour_un_flottant_refuse() -> None:
-    with pytest.raises(ValueError, match="non representable"):
+    with pytest.raises(ValueError, match="cannot be represented"):
         format_scalar(10**400)  # type: ignore[arg-type]
 
 
@@ -242,9 +242,9 @@ def test_entier_python_accepte() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("valeur", _ECHANTILLON)
-def test_deterministe(valeur: float) -> None:
-    assert format_scalar(valeur) == format_scalar(valeur)
+@pytest.mark.parametrize("value", _ECHANTILLON)
+def test_deterministe(value: float) -> None:
+    assert format_scalar(value) == format_scalar(value)
 
 
 _INTERDITS = {

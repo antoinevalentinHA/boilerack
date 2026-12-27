@@ -345,9 +345,9 @@ def test_payload_binaire_non_utf8_reste_octets() -> None:
     adapter, fake = _adapter()
     recu = []
     adapter.set_message_handler(recu.append)
-    brut = b"\xff\xfe\x00\x01"  # invalide en UTF-8
-    fake.fire_on_message(FakeMqttMessage(topic="t", payload=brut))
-    assert recu[0].payload == brut  # aucun decodage, octets preserves
+    rows = b"\xff\xfe\x00\x01"  # invalide en UTF-8
+    fake.fire_on_message(FakeMqttMessage(topic="t", payload=rows))
+    assert recu[0].payload == rows  # aucun decodage, octets preserves
 
 
 def test_payload_vide() -> None:
@@ -379,7 +379,7 @@ def test_handler_absent_message_ignore(caplog) -> None:
     adapter, fake = _adapter()
     with caplog.at_level(logging.WARNING):
         fake.fire_on_message(FakeMqttMessage(topic="t", payload=b"x"))
-    assert any("sans handler" in r.message for r in caplog.records)
+    assert any("with no registered handler" in r.message for r in caplog.records)
 
 
 def test_handler_remplace() -> None:
@@ -427,7 +427,7 @@ class _ReasonCode:
         raise TypeError("int() n'est pas supporte par ReasonCode")
 
     def __str__(self) -> str:
-        return "echec" if self.is_failure else "succes"
+        return "failure" if self.is_failure else "success"
 
 
 def _connecte(adapter):
@@ -513,7 +513,7 @@ def test_exception_du_handler_de_connexion_absorbee(caplog) -> None:
     with caplog.at_level(logging.ERROR):
         fake.fire_on_connect(success=True)
         fake.fire_on_disconnect(reason=7)
-    assert any("handler de connexion" in r.message for r in caplog.records)
+    assert any("connection handler raised" in r.message for r in caplog.records)
 
 
 def test_le_callback_est_possible_seulement_apres_l_ouverture_reseau() -> None:
@@ -553,7 +553,7 @@ def test_aucun_second_will_set_hors_connexion() -> None:
 # avant restauration — reposent sur une OBSERVATION prise par le faux client au
 # moment precis de son appel, jamais sur un ordonnancement suppose.
 #
-# Ces tests inspectent `_souscriptions` et `_lock`, membres internes de
+# Ces tests inspectent `_subscription_registry` et `_lock`, membres internes de
 # l'adaptateur. C'est voulu : le contrat W0 §6 fait du registre un mecanisme
 # INTERNE, et lui ajouter une surface publique pour le seul confort des tests
 # serait une dette gratuite.
@@ -568,7 +568,7 @@ def _adaptateur_observe(**kwargs):
 
 
 def _registre(adapter) -> dict:
-    return dict(adapter._souscriptions)
+    return dict(adapter._subscription_registry)
 
 
 # -- enregistrement ---------------------------------------------------------
@@ -788,7 +788,7 @@ def test_echec_de_restauration_journalise_avec_le_topic(caplog) -> None:
         fake.fire_on_connect(success=True)
     trace = "\n".join(r.getMessage() for r in caplog.records)
     assert "perdu" in trace
-    assert "echec" in trace
+    assert "failed" in trace
 
 
 def test_echec_de_restauration_non_propage() -> None:
@@ -901,12 +901,12 @@ def test_la_restauration_opere_sur_un_instantane() -> None:
     fake.fire_on_connect(success=True)
 
     assert injecte["abouti"], "souscription concurrente bloquee : emission sous verrou"
-    restauration = [t for t, _q in fake.subscriptions]
+    restore_error = [t for t, _q in fake.subscriptions]
     # L'instantane portait « a » et « b ». Le « tardif » apparait comme un appel
     # direct de l'appelant, jamais comme un element du parcours restaure.
-    assert restauration[0] == "a"
-    assert restauration.count("b") == 1
-    assert restauration.count("tardif") == 1
+    assert restore_error[0] == "a"
+    assert restore_error.count("b") == 1
+    assert restore_error.count("tardif") == 1
     assert _registre(adapter) == {"a": 1, "b": 1, "tardif": 2}
 
 

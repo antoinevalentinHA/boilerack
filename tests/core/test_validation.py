@@ -191,7 +191,7 @@ def test_role_inconnu_et_lecture_seule_partagent_la_raison_mais_le_detail_differ
     assert readonly.reason is Reason.UNSUPPORTED_ROLE
     # ... mais le detail textuel distingue « inconnu » de « lecture seule ».
     assert "inconnu" in absent.detail
-    assert "lecture seule" in readonly.detail
+    assert "read-only role" in readonly.detail
 
 
 # -- classes de raison ---------------------------------------------------------

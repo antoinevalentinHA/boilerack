@@ -10,7 +10,7 @@ import boilerack
 
 
 def test_le_paquet_s_importe() -> None:
-    assert boilerack.__version__ == "0.0.0"
+    assert boilerack.__version__ == "0.1.0"
 
 
 def test_source_unique_de_version() -> None:

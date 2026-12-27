@@ -151,9 +151,9 @@ def test_le_puits_ne_retient_aucune_observation(tmp_path: pathlib.Path) -> None:
     puits.record(_observation())
 
     retenus = [
-        nom
-        for nom, valeur in vars(puits).items()
-        if isinstance(valeur, (WriteObservation, bytes, list, tuple, dict))
+        name
+        for name, value in vars(puits).items()
+        if isinstance(value, (WriteObservation, bytes, list, tuple, dict))
     ]
     assert retenus == []
 
@@ -185,11 +185,11 @@ def test_le_puits_leve_si_le_depot_est_impossible(tmp_path: pathlib.Path) -> Non
     §5.1, clause 3. Un puits qui avalerait ses propres erreurs rendrait
     indiscernables « rien a deposer » et « depot impossible ».
     """
-    fichier = tmp_path / "occupe"
-    fichier.write_text("je ne suis pas un repertoire", encoding="utf-8")
+    file = tmp_path / "occupe"
+    file.write_text("je ne suis pas un repertoire", encoding="utf-8")
 
     with pytest.raises(OSError):
-        FileEvidenceSink(fichier, clock=_horloge()).record(_observation())
+        FileEvidenceSink(file, clock=_horloge()).record(_observation())
 
 
 # ---------------------------------------------------------------------------
@@ -204,26 +204,26 @@ def test_une_capture_existante_n_est_jamais_ecrasee(tmp_path: pathlib.Path) -> N
     en remplace une autre serait indiscernable d'une capture complete, et la
     preuve d'une campagne anterieure disparaitrait sans trace.
     """
-    ancien = b"la preuve d'une campagne anterieure"
-    (tmp_path / "01-ecriture.out").write_bytes(ancien)
+    previous = b"la preuve d'une campagne anterieure"
+    (tmp_path / "01-ecriture.out").write_bytes(previous)
 
     with pytest.raises(FileExistsError):
         FileEvidenceSink(tmp_path, clock=_horloge()).record(_observation())
 
-    assert (tmp_path / "01-ecriture.out").read_bytes() == ancien
+    assert (tmp_path / "01-ecriture.out").read_bytes() == previous
 
 
 def test_l_echec_de_collision_porte_sur_chacun_des_trois(
     tmp_path: pathlib.Path,
 ) -> None:
     """`.err` et `.meta` sont proteges comme `.out` : aucun n'est privilegie."""
-    for nom in ("01-ecriture.err", "01-ecriture.meta"):
-        atelier = tmp_path / f"cas-{nom}"
+    for name in ("01-ecriture.err", "01-ecriture.meta"):
+        atelier = tmp_path / f"cas-{name}"
         atelier.mkdir()
-        (atelier / nom).write_bytes(b"anterieur")
+        (atelier / name).write_bytes(b"anterieur")
         with pytest.raises(FileExistsError):
             FileEvidenceSink(atelier, clock=_horloge()).record(_observation())
-        assert (atelier / nom).read_bytes() == b"anterieur"
+        assert (atelier / name).read_bytes() == b"anterieur"
 
 
 def test_deux_ecritures_deposent_exactement_six_fichiers(

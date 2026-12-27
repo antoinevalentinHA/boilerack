@@ -1,51 +1,48 @@
-"""Chargement et validation de la configuration utilisateur (lot C10).
+"""Loading and validation of the user configuration (lot C10).
 
-Traduit un fichier TOML et l'environnement en un `RuntimeConfig` pret a etre
-execute, ou refuse en nommant la faute. Implemente le contrat
+Turns a TOML file and the environment into a `RuntimeConfig` ready to run, or
+refuses and names the mistake. Implements the contract
 `docs/design/c10-user-interface.md`.
 
-DEUX SOURCES DISJOINTES
-    Le fichier porte **toute** la configuration durable ; l'environnement porte
-    ce qui n'y a pas sa place. Il n'y a donc aucune precedence a arbitrer : une
-    cle ne peut pas venir des deux endroits. Boilerack ne balaie pas
-    l'environnement, n'y refuse aucune variable inconnue, et ne lit aucun
-    fichier `.env` : l'environnement du processus ne lui appartient pas.
+TWO DISJOINT SOURCES
+    The file carries all of the durable configuration; the environment carries
+    what does not belong there. There is therefore no precedence to arbitrate: a
+    key can never come from both. Boilerack does not scan the environment, does
+    not reject unknown variables in it, and reads no `.env` file: the process
+    environment does not belong to it.
 
-    DEUX variables sont lues, et deux seulement, chacune nommement :
+    Exactly two variables are read, each by name:
 
-        BOILERACK_MQTT_PASSWORD      le SECRET MQTT
-        BOILERACK_G2_EVIDENCE_DIR    l'INTERRUPTEUR DE CAMPAGNE `G.2`
+        BOILERACK_MQTT_PASSWORD      the MQTT SECRET
+        BOILERACK_G2_EVIDENCE_DIR    the `G.2` CAMPAIGN SWITCH
 
-    Elles sont de nature differente, et le module ne les traite pas de la meme
-    facon. La premiere est un secret : elle n'est ni journalisee, ni incluse
-    dans un message. La seconde n'en est pas un : c'est un chemin d'atelier,
-    ephemere, inerte s'il est absent ou vide, contracte par
+    They differ in nature and are treated differently. The first is a secret: it
+    is never logged nor included in a message. The second is not: it is a
+    working path, ephemeral, inert when absent or empty, contracted by
     `docs/design/g2-sortie-preuve-transport.md` §5.2.
 
-    Aucune n'a de precedence sur l'autre, et aucune ne peut venir du fichier :
-    le schema ferme du TOML n'en porte ni l'une ni l'autre.
+    Neither takes precedence over the other, and neither can come from the file:
+    the closed TOML schema contains neither.
 
-SCHEMA FERME
-    Quatre tables, quatorze cles, et rien d'autre : `mqtt` (6), `vclient` (4),
-    `read_surface` (3), `transaction_surface` (1). Toute table ou cle inconnue est
-    refusee. Cette strictesse est legitime parce que Boilerack possede
-    integralement son schema : elle transforme une faute de frappe silencieuse,
-    qui laisserait un reglage sans effet, en une erreur immediate et nommee.
+CLOSED SCHEMA
+    Five tables, sixteen keys, and nothing else: `mqtt` (6), `vclient` (4),
+    `read_surface` (3), `transaction_surface` (1), `home_assistant` (2). Any
+    unknown table or key is refused. This strictness is legitimate because Boilerack fully owns its
+    schema: it turns a silent typo, which would leave a setting without effect,
+    into an immediate, named error.
 
-TYPES TOML, PAS TYPES PYTHON
-    TOML distingue nativement entier, flottant, booleen et chaine. Les
-    verifications portent donc sur le type **exact** : `type(v) is int`, et non
-    `isinstance`, parce que `bool` est une sous-classe de `int` en Python et que
-    `False == 0` est vrai. Sans cette rigueur, `port = true` passerait pour un
-    entier et `heartbeat_period_s = false` desactiverait silencieusement le
-    battement.
+TOML TYPES, NOT PYTHON TYPES
+    TOML natively distinguishes integers, floats, booleans and strings. Checks
+    therefore apply to the EXACT type: `type(v) is int`, not `isinstance`,
+    because `bool` is a subclass of `int` in Python and `False == 0` is true.
+    Otherwise `port = true` would pass as an integer and
+    `heartbeat_period_s = false` would silently disable the heartbeat.
 
-AUCUNE ENTREE-SORTIE D'INFRASTRUCTURE
-    Ce module lit un fichier et l'environnement. Il n'ouvre aucune
-    socket, ne resout aucun nom d'hote, ne lance aucun processus et ne verifie
-    pas l'existence de l'executable `vclient` : ce sont des verifications
-    d'infrastructure, et elles echoueraient pour de mauvaises raisons. Il ne
-    lance jamais le runtime.
+NO INFRASTRUCTURE I/O
+    This module reads a file and the environment. It opens no socket, resolves
+    no host name, launches no process and does not check that the `vclient`
+    executable exists: those are infrastructure checks, and they would fail for
+    the wrong reasons. It never starts the runtime.
 """
 
 from __future__ import annotations
@@ -55,7 +52,9 @@ import tomllib
 from pathlib import Path
 from typing import Any, Callable, Final, Mapping, TypeVar
 
+from boilerack._deprecation import renamed_parameter
 from boilerack.adapters.config import MqttConfig, VclientConfig
+from boilerack.home_assistant import HomeAssistantConfig
 from boilerack.read_surface.config import ReadSurfaceConfig
 from boilerack.read_surface.measurements import check_snapshot_period
 from boilerack.runtime import RuntimeConfig, TransactionSurfaceConfig
@@ -67,322 +66,342 @@ __all__ = [
     "load_config",
 ]
 
-#: Variable d'environnement portant le SECRET MQTT. Le prefixe reprend le nom
-#: de distribution, ce qui evite toute collision sur une machine partagee ; le
-#: segment intermediaire nomme le sous-systeme. Nom PUBLIC : il ne changera plus.
+#: Environment variable holding the MQTT SECRET. The prefix is the distribution
+#: name, which avoids collisions on a shared machine; the middle segment names the
+#: subsystem. PUBLIC name: it will not change.
 #:
-#: C'est l'une des DEUX variables lues ; l'autre est `EVIDENCE_DIR_ENV_VAR`
-#: ci-dessous. Voir DEUX SOURCES DISJOINTES en tete de module.
+#: One of the TWO variables read; the other is `EVIDENCE_DIR_ENV_VAR` below. See
+#: TWO DISJOINT SOURCES at the top of the module.
 PASSWORD_ENV_VAR: Final = "BOILERACK_MQTT_PASSWORD"
 
-#: Variable d'environnement de l'INTERRUPTEUR DE CAMPAGNE `G.2`. Sa valeur est
-#: le repertoire d'atelier ou le puits de preuve depose la signature brute des
-#: ecritures ; ABSENTE, aucun puits n'est construit et rien n'est ecrit.
+#: Environment variable of the `G.2` CAMPAIGN SWITCH. Its value is the working
+#: directory where the evidence sink deposits the raw signature of writes; when
+#: ABSENT, no sink is built and nothing is written.
 #:
-#: Ce n'est PAS un secret, et ce n'est pas de la configuration durable : d'ou
-#: l'environnement plutot que le fichier TOML, dont le schema ferme reste
-#: intact. Voir `docs/design/g2-sortie-preuve-transport.md` §5.2.
+#: It is NOT a secret, nor durable configuration: hence the environment rather than
+#: the TOML file, whose closed schema stays intact. See
+#: `docs/design/g2-sortie-preuve-transport.md` §5.2.
 EVIDENCE_DIR_ENV_VAR: Final = "BOILERACK_G2_EVIDENCE_DIR"
 
-#: Les quatre tables du schema, et aucune autre.
-_TABLES: Final = ("mqtt", "vclient", "read_surface", "transaction_surface")
+#: The five tables of the schema, and no other.
+_TABLES: Final = (
+    "mqtt", "vclient", "read_surface", "transaction_surface", "home_assistant"
+)
 
-#: Les quatorze cles publiques, par table.
-_CLES_MQTT: Final = ("host", "port", "client_id", "keepalive", "username", "tls")
-_CLES_VCLIENT: Final = ("executable", "host", "port", "read_timeout_s")
-_CLES_READ_SURFACE: Final = ("prefix", "snapshot_period_s", "heartbeat_period_s")
-_CLES_TRANSACTION_SURFACE: Final = ("enabled",)
+#: The sixteen public keys, by table.
+_MQTT_KEYS: Final = ("host", "port", "client_id", "keepalive", "username", "tls")
+_VCLIENT_KEYS: Final = ("executable", "host", "port", "read_timeout_s")
+_READ_SURFACE_KEYS: Final = ("prefix", "snapshot_period_s", "heartbeat_period_s")
+_TRANSACTION_SURFACE_KEYS: Final = ("enabled",)
+_HOME_ASSISTANT_KEYS: Final = ("discovery", "discovery_prefix")
 
-#: Cles refusees NOMMEMENT dans `[mqtt]`, avec leur motif. Un message dedie vaut
-#: mieux qu'un « cle inconnue » generique : celui qui les ecrit a une intention
-#: precise et merite d'apprendre pourquoi elle est refusee.
-_REFUS_MQTT: Final = {
+#: Keys refused BY NAME in `[mqtt]`, with the reason. A dedicated message beats a
+#: generic "unknown key": whoever writes them has a precise intent and deserves to
+#: learn why it is refused.
+_MQTT_REFUSALS: Final = {
     "password": (
-        f"le mot de passe ne se met jamais dans un fichier ; utilisez la "
-        f"variable d'environnement {PASSWORD_ENV_VAR}"
+        f"the password must never be put in a file; use the "
+        f"environment variable {PASSWORD_ENV_VAR}"
     ),
-    "command_topic": "hors surface utilisateur : cette cle n'est pas configurable",
-    "ack_topic_prefix": "hors surface utilisateur : cette cle n'est pas configurable",
+    "command_topic": "this key is not user-configurable",
+    "ack_topic_prefix": "this key is not user-configurable",
 }
 
-#: Valeur entiere signifiant « battement desactive ». TOML n'a pas de valeur
-#: nulle ; il faut donc une convention, et celle-ci est sans ambiguite : zero
-#: seconde n'a aucune interpretation utile comme periode.
-_HEARTBEAT_DESACTIVE: Final = 0
+#: Integer value meaning "heartbeat disabled". TOML has no null value, so a
+#: convention is needed, and this one is unambiguous: zero seconds has no useful
+#: meaning as a period.
+_HEARTBEAT_DISABLED: Final = 0
 
 
 class ConfigurationError(Exception):
-    """Faute de l'utilisateur dans sa configuration, jamais une panne.
+    """A user mistake in the configuration, never a runtime failure.
 
-    Une seule categorie, sans hierarchie : le point d'entree est son unique
-    consommateur, et il n'a qu'une decision a prendre — presenter un message
-    lisible et rendre le code d'usage.
+    A single category, no hierarchy: the entry point is its only consumer and has
+    one decision to make, which is to show a readable message and return the
+    usage error code.
 
-    Elle est levee par ce module uniquement, et ne doit jamais etre employee
-    pour envelopper une exception survenue APRES le demarrage du runtime.
+    It is raised by this module only, and must never be used to wrap an exception
+    raised AFTER the runtime has started.
     """
 
 
 # ---------------------------------------------------------------------------
-# Verificateurs de type — types TOML, pas types Python
+# Type checkers: TOML types, not Python types
 # ---------------------------------------------------------------------------
 
 
-def _ou(table: str, cle: str) -> str:
-    return f"[{table}].{cle}"
+def _where(table: str, key: str) -> str:
+    return f"[{table}].{key}"
 
 
-def _exiger_str(table: str, cle: str, valeur: Any) -> str:
-    if type(valeur) is not str:
+def _require_str(table: str, key: str, value: Any) -> str:
+    if type(value) is not str:
         raise ConfigurationError(
-            f"{_ou(table, cle)} doit etre une chaine, pas {type(valeur).__name__}"
+            f"{_where(table, key)} must be a string, not {type(value).__name__}"
         )
-    return valeur
+    return value
 
 
-def _exiger_int(table: str, cle: str, valeur: Any) -> int:
-    """Refuse le booleen : `isinstance(True, int)` vaut `True` en Python."""
-    if type(valeur) is not int:
+def _require_int(table: str, key: str, value: Any) -> int:
+    """Refuse booleans: `isinstance(True, int)` is `True` in Python."""
+    if type(value) is not int:
         raise ConfigurationError(
-            f"{_ou(table, cle)} doit etre un entier, pas {type(valeur).__name__}"
+            f"{_where(table, key)} must be an integer, not {type(value).__name__}"
         )
-    return valeur
+    return value
 
 
-def _exiger_bool(table: str, cle: str, valeur: Any) -> bool:
-    if type(valeur) is not bool:
+def _require_bool(table: str, key: str, value: Any) -> bool:
+    if type(value) is not bool:
         raise ConfigurationError(
-            f"{_ou(table, cle)} doit etre un booleen, pas {type(valeur).__name__}"
+            f"{_where(table, key)} must be a boolean, not {type(value).__name__}"
         )
-    return valeur
+    return value
 
 
-def _exiger_nombre(table: str, cle: str, valeur: Any) -> float:
-    """Accepte un entier ou un flottant TOML, refuse le booleen.
+def _require_number(table: str, key: str, value: Any) -> float:
+    """Accept a TOML integer or float, refuse booleans.
 
-    Ecrire `10` pour une duree ronde est naturel ; TOML distingue les deux types
-    a la lecture, donc la tolerance ne cree aucune ambiguite.
+    Writing `10` for a round duration is natural; TOML distinguishes the two
+    types when parsing, so this tolerance creates no ambiguity.
     """
-    if type(valeur) is int or type(valeur) is float:
-        return float(valeur)
+    if type(value) is int or type(value) is float:
+        return float(value)
     raise ConfigurationError(
-        f"{_ou(table, cle)} doit etre un nombre, pas {type(valeur).__name__}"
+        f"{_where(table, key)} must be a number, not {type(value).__name__}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Lecture du fichier et controle du schema
+# Reading the file and checking the schema
 # ---------------------------------------------------------------------------
 
 
-def _lire_toml(chemin: Path) -> Mapping[str, Any]:
+def _read_toml(path: Path) -> Mapping[str, Any]:
     try:
-        with chemin.open("rb") as fichier:
-            return tomllib.load(fichier)
+        with path.open("rb") as file:
+            return tomllib.load(file)
     except FileNotFoundError:
-        raise ConfigurationError(f"fichier introuvable : {chemin}") from None
+        raise ConfigurationError(f"file not found: {path}") from None
     except IsADirectoryError:
-        raise ConfigurationError(f"n'est pas un fichier : {chemin}") from None
+        raise ConfigurationError(f"not a file: {path}") from None
     except PermissionError:
-        raise ConfigurationError(f"fichier illisible : {chemin}") from None
-    except tomllib.TOMLDecodeError as erreur:
-        raise ConfigurationError(f"TOML invalide dans {chemin} : {erreur}") from None
-    except OSError as erreur:
-        raise ConfigurationError(f"lecture impossible de {chemin} : {erreur}") from None
+        raise ConfigurationError(f"file is not readable: {path}") from None
+    except UnicodeDecodeError:
+        raise ConfigurationError(f"{path} is not encoded in UTF-8") from None
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigurationError(f"invalid TOML in {path}: {error}") from None
+    except OSError as error:
+        raise ConfigurationError(f"cannot read {path}: {error}") from None
 
 
-def _table(document: Mapping[str, Any], nom: str) -> Mapping[str, Any]:
-    """Rend la table demandee, ou une table vide si elle est absente."""
-    valeur = document.get(nom, {})
-    if not isinstance(valeur, dict):
-        raise ConfigurationError(f"[{nom}] doit etre une table")
-    return valeur
+def _table(document: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """Return the requested table, or an empty one if it is absent."""
+    value = document.get(name, {})
+    if not isinstance(value, dict):
+        raise ConfigurationError(f"[{name}] must be a table")
+    return value
 
 
-def _verifier_tables(document: Mapping[str, Any]) -> None:
-    inconnues = sorted(set(document) - set(_TABLES))
-    if inconnues:
+def _check_tables(document: Mapping[str, Any]) -> None:
+    unknown = sorted(set(document) - set(_TABLES))
+    if unknown:
         raise ConfigurationError(
-            f"table inconnue : {', '.join('[' + n + ']' for n in inconnues)}"
+            f"unknown table: {', '.join('[' + n + ']' for n in unknown)}"
         )
 
 
-def _verifier_cles(table: str, contenu: Mapping[str, Any], connues: tuple[str, ...]) -> None:
-    for cle in sorted(contenu):
-        motif = _REFUS_MQTT.get(cle) if table == "mqtt" else None
-        if motif is not None:
-            raise ConfigurationError(f"{_ou(table, cle)} est interdit : {motif}")
-        if cle not in connues:
-            raise ConfigurationError(f"cle inconnue : {_ou(table, cle)}")
+def _check_keys(table: str, content: Mapping[str, Any], known: tuple[str, ...]) -> None:
+    for key in sorted(content):
+        why = _MQTT_REFUSALS.get(key) if table == "mqtt" else None
+        if why is not None:
+            raise ConfigurationError(f"{_where(table, key)} is forbidden: {why}")
+        if key not in known:
+            raise ConfigurationError(f"unknown key: {_where(table, key)}")
 
 
-def _exiger_presence(table: str, contenu: Mapping[str, Any], cle: str) -> None:
-    if cle not in contenu:
-        raise ConfigurationError(f"{_ou(table, cle)} est obligatoire")
+def _require_present(table: str, content: Mapping[str, Any], key: str) -> None:
+    if key not in content:
+        raise ConfigurationError(f"{_where(table, key)} is required")
 
 
 # ---------------------------------------------------------------------------
-# Construction des structures existantes
+# Building the existing structures
 # ---------------------------------------------------------------------------
 
 
-#: Le type rendu par la fabrique passee a `_construire`. Sans lui, la fonction
-#: rendrait `Any`, et chaque appelant declarant un type concret le dissimulerait.
+#: Type returned by the factory passed to `_build`. Without it the function would
+#: return `Any`, hidden by every caller that declares a concrete type.
 _T = TypeVar("_T")
 
 
-def _construire(
-    table: str, fabrique: Callable[..., _T], arguments: dict[str, Any]
+def _build(
+    table: str, factory: Callable[..., _T], arguments: dict[str, Any]
 ) -> _T:
-    """Delegue la validation des valeurs aux structures existantes.
+    """Delegate value validation to the existing structures.
 
-    Leurs `__post_init__` restent **seules autorites** des plages, des chaines
-    non vides et du format de prefixe : les revalider ici dupliquerait des
-    regles et les ferait diverger. Seul le contexte de table est ajoute ; le
-    message d'origine nomme deja le champ fautif.
+    Their `__post_init__` methods remain the only authority on ranges, non-empty
+    strings and the prefix format: revalidating here would duplicate rules and
+    let them diverge. Only the table context is added; the original message
+    already names the offending field.
     """
     try:
-        return fabrique(**arguments)
-    except ValueError as erreur:
-        raise ConfigurationError(f"[{table}] : {erreur}") from None
+        return factory(**arguments)
+    except ValueError as error:
+        raise ConfigurationError(f"[{table}]: {error}") from None
 
 
-def _lire_atelier_de_preuve() -> str | None:
-    """Lit l'interrupteur de campagne `G.2`, une seule fois.
+def _read_evidence_dir() -> str | None:
+    """Read the `G.2` campaign switch, once.
 
-    Absent : `None`, et aucun puits de preuve ne sera construit — c'est le cas
-    de TOUTE exploitation ordinaire. Present : sa valeur, telle quelle, sans
-    interpretation. L'existence du repertoire n'est pas verifiee ici : ce module
-    ne fait AUCUNE entree-sortie d'infrastructure, et une verification y
-    echouerait pour de mauvaises raisons.
+    Absent: `None`, and no evidence sink will be built, which is the case for all
+    ordinary operation. Present: its value, as is, without interpretation. The
+    existence of the directory is not checked here: this module performs no
+    infrastructure I/O, and such a check would fail for the wrong reasons.
 
-    Une valeur vide vaut ABSENCE : un interrupteur vide n'active rien.
+    An empty value counts as ABSENT: an empty switch enables nothing.
     """
-    valeur = os.environ.get(EVIDENCE_DIR_ENV_VAR)
-    return valeur or None
+    value = os.environ.get(EVIDENCE_DIR_ENV_VAR)
+    return value or None
 
 
-def _lire_secret() -> str | None:
-    """Lit la variable d'environnement du SECRET, une seule fois.
+def _read_secret() -> str | None:
+    """Read the environment variable holding the SECRET, once.
 
-    Absente : aucun mot de passe. Presente : sa valeur, telle quelle, sans
-    interpretation ni decodage. Elle n'est ni journalisee, ni incluse dans un
-    message : le masquage de `MqttConfig.__repr__` reste la seule representation
-    possible du champ.
+    Absent: no password. Present: its value, as is, without interpretation or
+    decoding. It is never logged nor included in a message: the masking done by
+    `MqttConfig.__repr__` remains the only possible representation of the field.
     """
     return os.environ.get(PASSWORD_ENV_VAR)
 
 
-def _mqtt(contenu: Mapping[str, Any]) -> MqttConfig:
-    _verifier_cles("mqtt", contenu, _CLES_MQTT)
-    _exiger_presence("mqtt", contenu, "host")
+def _mqtt(content: Mapping[str, Any]) -> MqttConfig:
+    _check_keys("mqtt", content, _MQTT_KEYS)
+    _require_present("mqtt", content, "host")
 
-    arguments: dict[str, Any] = {"host": _exiger_str("mqtt", "host", contenu["host"])}
-    # Seules les cles PRESENTES sont transmises : les absentes laissent jouer le
-    # defaut de la structure, qui reste l'unique endroit ou il est ecrit.
-    if "port" in contenu:
-        arguments["port"] = _exiger_int("mqtt", "port", contenu["port"])
-    if "client_id" in contenu:
-        arguments["client_id"] = _exiger_str("mqtt", "client_id", contenu["client_id"])
-    if "keepalive" in contenu:
-        arguments["keepalive"] = _exiger_int("mqtt", "keepalive", contenu["keepalive"])
-    if "username" in contenu:
-        arguments["username"] = _exiger_str("mqtt", "username", contenu["username"])
-    if "tls" in contenu:
-        arguments["tls"] = _exiger_bool("mqtt", "tls", contenu["tls"])
-    arguments["password"] = _lire_secret()
+    arguments: dict[str, Any] = {"host": _require_str("mqtt", "host", content["host"])}
+    # Only keys that are PRESENT are passed on: absent ones let the default of the
+    # structure apply, and that is the only place where it is written.
+    if "port" in content:
+        arguments["port"] = _require_int("mqtt", "port", content["port"])
+    if "client_id" in content:
+        arguments["client_id"] = _require_str("mqtt", "client_id", content["client_id"])
+    if "keepalive" in content:
+        arguments["keepalive"] = _require_int("mqtt", "keepalive", content["keepalive"])
+    if "username" in content:
+        arguments["username"] = _require_str("mqtt", "username", content["username"])
+    if "tls" in content:
+        arguments["tls"] = _require_bool("mqtt", "tls", content["tls"])
+    arguments["password"] = _read_secret()
 
-    return _construire("mqtt", MqttConfig, arguments)
+    return _build("mqtt", MqttConfig, arguments)
 
 
-def _vclient(contenu: Mapping[str, Any]) -> VclientConfig:
-    _verifier_cles("vclient", contenu, _CLES_VCLIENT)
-    _exiger_presence("vclient", contenu, "executable")
+def _vclient(content: Mapping[str, Any]) -> VclientConfig:
+    _check_keys("vclient", content, _VCLIENT_KEYS)
+    _require_present("vclient", content, "executable")
 
     arguments: dict[str, Any] = {
-        "executable": _exiger_str("vclient", "executable", contenu["executable"])
+        "executable": _require_str("vclient", "executable", content["executable"])
     }
-    if "host" in contenu:
-        arguments["host"] = _exiger_str("vclient", "host", contenu["host"])
-    if "port" in contenu:
-        arguments["port"] = _exiger_int("vclient", "port", contenu["port"])
-    if "read_timeout_s" in contenu:
-        arguments["read_timeout_s"] = _exiger_nombre(
-            "vclient", "read_timeout_s", contenu["read_timeout_s"]
+    if "host" in content:
+        arguments["host"] = _require_str("vclient", "host", content["host"])
+    if "port" in content:
+        arguments["port"] = _require_int("vclient", "port", content["port"])
+    if "read_timeout_s" in content:
+        arguments["read_timeout_s"] = _require_number(
+            "vclient", "read_timeout_s", content["read_timeout_s"]
         )
 
-    return _construire("vclient", VclientConfig, arguments)
+    return _build("vclient", VclientConfig, arguments)
 
 
-def _read_surface(contenu: Mapping[str, Any]) -> ReadSurfaceConfig:
-    _verifier_cles("read_surface", contenu, _CLES_READ_SURFACE)
+def _read_surface(content: Mapping[str, Any]) -> ReadSurfaceConfig:
+    _check_keys("read_surface", content, _READ_SURFACE_KEYS)
 
     arguments: dict[str, Any] = {}
-    if "prefix" in contenu:
-        arguments["prefix"] = _exiger_str("read_surface", "prefix", contenu["prefix"])
-    if "snapshot_period_s" in contenu:
-        arguments["snapshot_period_s"] = _exiger_int(
-            "read_surface", "snapshot_period_s", contenu["snapshot_period_s"]
+    if "prefix" in content:
+        arguments["prefix"] = _require_str("read_surface", "prefix", content["prefix"])
+    if "snapshot_period_s" in content:
+        arguments["snapshot_period_s"] = _require_int(
+            "read_surface", "snapshot_period_s", content["snapshot_period_s"]
         )
-    if "heartbeat_period_s" in contenu:
-        # ORDRE IMPERATIF : le type d'abord, la valeur ensuite. Comparer a zero
-        # avant de verifier le type accepterait `false`, puisque `False == 0`,
-        # et desactiverait le battement sans que l'utilisateur l'ait demande.
-        periode = _exiger_int(
-            "read_surface", "heartbeat_period_s", contenu["heartbeat_period_s"]
+    if "heartbeat_period_s" in content:
+        # ORDER MATTERS: type first, value second. Comparing to zero before
+        # checking the type would accept `false`, since `False == 0`, and would
+        # disable the heartbeat without the user having asked for it.
+        period = _require_int(
+            "read_surface", "heartbeat_period_s", content["heartbeat_period_s"]
         )
         arguments["heartbeat_period_s"] = (
-            None if periode == _HEARTBEAT_DESACTIVE else periode
+            None if period == _HEARTBEAT_DISABLED else period
         )
 
     try:
         return ReadSurfaceConfig(**arguments)
-    except ValueError as erreur:
-        raise ConfigurationError(f"[read_surface] : {erreur}") from None
+    except ValueError as error:
+        raise ConfigurationError(f"[read_surface]: {error}") from None
 
 
 # ---------------------------------------------------------------------------
-# Point d'entree du module
+# Module entry point
 # ---------------------------------------------------------------------------
 
 
-def _transaction_surface(contenu: Mapping[str, Any]) -> TransactionSurfaceConfig:
-    """Autorite d'activation (W4-E1 §7.2, §14). FERMEE par defaut.
-
-    Trois absences valent fermeture, et aucune ne produit d'erreur : table
-    absente, table vide, cle absente. Un fichier ecrit avant ce lot reste donc
-    valide, et reste ferme.
-
-    Aucune coercition : `_exiger_bool` refuse `"true"`, `1` et `0` comme il
-    refuse le reste. Une autorite d'ecriture ne s'accorde pas par inadvertance
-    de typage.
-    """
-    _verifier_cles("transaction_surface", contenu, _CLES_TRANSACTION_SURFACE)
+def _home_assistant(content: Mapping[str, Any]) -> HomeAssistantConfig:
+    """Opt-in MQTT Discovery. An absent table, or an absent key, means disabled."""
+    _check_keys("home_assistant", content, _HOME_ASSISTANT_KEYS)
 
     arguments: dict[str, Any] = {}
-    if "enabled" in contenu:
-        arguments["enabled"] = _exiger_bool(
-            "transaction_surface", "enabled", contenu["enabled"]
+    if "discovery" in content:
+        arguments["discovery"] = _require_bool(
+            "home_assistant", "discovery", content["discovery"]
         )
-    return _construire("transaction_surface", TransactionSurfaceConfig, arguments)
+    if "discovery_prefix" in content:
+        arguments["discovery_prefix"] = _require_str(
+            "home_assistant", "discovery_prefix", content["discovery_prefix"]
+        )
+
+    return _build("home_assistant", HomeAssistantConfig, arguments)
 
 
-def load_config(chemin: str | os.PathLike[str]) -> RuntimeConfig:
-    """Lit, valide et assemble la configuration. Ne lance jamais le runtime.
+def _transaction_surface(content: Mapping[str, Any]) -> TransactionSurfaceConfig:
+    """Activation authority (W4-E1 §7.2, §14). CLOSED by default.
 
-    Sequence, entierement anterieure a tout demarrage :
+    Three kinds of absence mean closed, and none is an error: absent table, empty
+    table, absent key. A file written before this lot therefore remains valid,
+    and remains closed.
 
-        lecture du fichier -> tables connues -> cles connues -> types exacts
-        -> cles obligatoires -> valeurs (structures existantes) -> secret
-        -> RuntimeConfig -> borne dynamique de la surface de lecture
-
-    Toute faute rencontree leve `ConfigurationError`, en nommant la table et la
-    cle. Aucune autre exception n'est prevue ; celles des structures existantes
-    sont enveloppees la ou la cle concernee est connue.
+    No coercion: `_require_bool` refuses `"true"`, `1` and `0` like anything
+    else. Write authority is not granted through a typing accident.
     """
-    chemin = Path(chemin)
-    document = _lire_toml(chemin)
-    _verifier_tables(document)
+    _check_keys("transaction_surface", content, _TRANSACTION_SURFACE_KEYS)
+
+    arguments: dict[str, Any] = {}
+    if "enabled" in content:
+        arguments["enabled"] = _require_bool(
+            "transaction_surface", "enabled", content["enabled"]
+        )
+    return _build("transaction_surface", TransactionSurfaceConfig, arguments)
+
+
+@renamed_parameter("chemin", "path")
+def load_config(path: str | os.PathLike[str]) -> RuntimeConfig:
+    """Read, validate and assemble the configuration. Never starts the runtime.
+
+    The whole sequence takes place before any startup:
+
+        read the file -> known tables -> known keys -> exact types
+        -> required keys -> values (existing structures) -> secret
+        -> RuntimeConfig -> dynamic bound of the read surface
+
+    Any mistake raises `ConfigurationError`, naming the table and the key. No
+    other exception is expected; those of the existing structures are wrapped
+    where the key concerned is known.
+    """
+    path = Path(path)
+    document = _read_toml(path)
+    _check_tables(document)
 
     config = RuntimeConfig(
         mqtt=_mqtt(_table(document, "mqtt")),
@@ -391,24 +410,24 @@ def load_config(chemin: str | os.PathLike[str]) -> RuntimeConfig:
         transaction_surface=_transaction_surface(
             _table(document, "transaction_surface")
         ),
-        evidence_dir=_lire_atelier_de_preuve(),
+        home_assistant=_home_assistant(_table(document, "home_assistant")),
+        evidence_dir=_read_evidence_dir(),
     )
-    _verifier_surface(config)
+    _check_surface(config)
     return config
 
 
-def _verifier_surface(config: RuntimeConfig) -> None:
-    """Borne dynamique de §7.4, AVANT toute construction de runtime.
+def _check_surface(config: RuntimeConfig) -> None:
+    """Dynamic bound of §7.4, BEFORE any runtime is built.
 
-    La regle n'est pas recopiee ici : elle est demandee a
-    `check_snapshot_period`, la meme autorite que celle appliquee par le
-    publieur. Sans cela, une valeur hors borne ne serait refusee qu'a la
-    construction du runtime, sous forme de panne, alors que c'est une faute de
-    saisie.
+    The rule is not copied here: it is delegated to `check_snapshot_period`, the
+    same authority the publisher applies. Otherwise an out-of-bounds value would
+    only be refused when building the runtime, as a failure, whereas it is an
+    input mistake.
     """
     try:
         check_snapshot_period(config.specs, config.read_surface.snapshot_period_s)
-    except ValueError as erreur:
+    except ValueError as error:
         raise ConfigurationError(
-            f"{_ou('read_surface', 'snapshot_period_s')} : {erreur}"
+            f"{_where('read_surface', 'snapshot_period_s')}: {error}"
         ) from None

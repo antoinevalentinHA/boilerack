@@ -1,50 +1,57 @@
-# Exemple de configuration Boilerack.
+# Example Boilerack configuration.
 #
-# Copiez ce fichier, adaptez les deux valeurs obligatoires, puis lancez :
+# Copy this file, adapt the two required values, then run:
 #
-#     boilerack --config /chemin/vers/votre/boilerack.toml
+#     boilerack --config /path/to/your/boilerack.toml
 #
-# Le MOT DE PASSE MQTT ne se met JAMAIS dans ce fichier. Il est fourni
-# exclusivement par la variable d'environnement BOILERACK_MQTT_PASSWORD, ce qui
-# permet de versionner ce fichier sans versionner de secret :
+# The MQTT PASSWORD must NEVER be put in this file. It is supplied only through
+# the BOILERACK_MQTT_PASSWORD environment variable, so this file can be versioned
+# without versioning a secret:
 #
 #     export BOILERACK_MQTT_PASSWORD='...'
 #
-# Toute cle inconnue est refusee : une faute de frappe provoque une erreur
-# nommee, jamais un reglage silencieusement ignore.
+# Any unknown key is refused: a typo causes a named error, never a silently
+# ignored setting.
 #
-# Reference complete : docs/design/c10-user-interface.md
+# Full reference: docs/configuration.md
 
 [mqtt]
-# OBLIGATOIRE — nom ou adresse du broker MQTT.
-host = "broker.exemple.invalid"
+# REQUIRED: name or address of the MQTT broker.
+host = "broker.example.invalid"
 
 # port = 1883
-# client_id = "boilerack"     # doit differer entre deux instances sur un meme broker
-# keepalive = 60              # secondes
-# username = "boilerack"      # identifiant, jamais le mot de passe
-# tls = false                 # TLS avec le magasin de certificats du systeme
+# client_id = "boilerack"     # must differ between two instances on the same broker
+# keepalive = 60              # seconds
+# username = "boilerack"      # user name, never the password
+# tls = false                 # TLS using the system certificate store
 
 [vclient]
-# OBLIGATOIRE — chemin ou nom de l'executable vclient.
+# REQUIRED: path or name of the vclient executable.
 executable = "vclient"
 
-# host = "vcontrold.exemple.invalid"   # hote du demon vcontrold, si distant
-# port = 3002                 # port du demon vcontrold, si distant
-# read_timeout_s = 5.0        # secondes ; un entier est aussi accepte
+# host = "vcontrold.example.invalid"   # host of the vcontrold daemon, if remote
+# port = 3002                 # port of the vcontrold daemon, if remote
+# read_timeout_s = 5.0        # seconds; an integer is also accepted
 
 [read_surface]
-# prefix = "boiler"           # racine de TOUS les topics publies
-# snapshot_period_s = 30      # secondes ; borne par la fraicheur des mesures
-# heartbeat_period_s = 30     # secondes ; 0 desactive le battement
+# prefix = "boiler"           # root of ALL published topics
+# snapshot_period_s = 30      # seconds; bounded by the freshness of measurements
+# heartbeat_period_s = 30     # seconds; 0 disables the heartbeat
 
-# Voie de commande (ecriture chaudiere). FERMEE par defaut, et cet exemple la
-# laisse fermee : la table entiere est commentee, et la copier telle quelle
-# donne une installation qui ne compose aucun ecrivain.
+# Command path (boiler writes). CLOSED by default, and this example keeps it
+# closed: the whole table is commented out, and copying it as is gives an
+# installation that composes no writer.
 #
-# Ouvrir cette autorite ne fait pas de Boilerack l'ecrivain de l'installation :
-# cela autorise seulement la composition de la voie. Reference :
-# docs/design/w4e-composition-activation.md
+# Opening this authority does not make Boilerack the writer of the installation:
+# it only allows the command path to be composed. Read docs/mqtt.md first; a
+# shorter heartbeat_period_s also makes commands start sooner.
 
 # [transaction_surface]
-# enabled = false             # autorise la composition de la voie de commande
+# enabled = false             # allows the command path to be composed
+
+# Home Assistant MQTT Discovery. Off by default. Announces the readings, never a
+# writable entity. Reference: docs/home-assistant.md
+
+# [home_assistant]
+# discovery = false
+# discovery_prefix = "homeassistant"

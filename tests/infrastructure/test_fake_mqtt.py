@@ -37,7 +37,7 @@ def test_exports_historiques_de_transport_conserves() -> None:
     }
     assert historiques <= set(transport.__all__)
     assert "MqttWill" in transport.__all__
-    assert all(hasattr(transport, nom) for nom in transport.__all__)
+    assert all(hasattr(transport, name) for name in transport.__all__)
 
 
 def test_conformite_isinstance_ne_prouve_pas_le_testament() -> None:

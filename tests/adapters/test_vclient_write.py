@@ -43,7 +43,7 @@ from boilerack.transport.vclient import (
     WriteResult,
 )
 
-#: Racine des modules de production, resolue depuis CE FICHIER.
+#: Root des modules de production, resolue depuis CE FICHIER.
 #:
 #: La resolution etait relative au repertoire courant jusqu'a W4-E2. Lance
 #: depuis ailleurs, `rglob` ne rendait alors AUCUN fichier et les barrieres de
@@ -62,7 +62,7 @@ def _horloge() -> VirtualClock:
 
 
 CONFIG = VclientConfig(
-    executable="vclient", host="demon.test", port=4242, write_timeout_s=5.0
+    executable="vclient", host="demon.test", port=4242, write_timeout_s=4.0
 )
 
 
@@ -75,7 +75,7 @@ CONFIG = VclientConfig(
 class FauxRunner:
     """Rend un resultat programme et enregistre chaque appel recu."""
 
-    resultat: ProcessResult
+    outcome: ProcessResult
     appels: list[tuple[list[str], float]] = field(default_factory=list)
 
     def run(
@@ -85,7 +85,7 @@ class FauxRunner:
         env: Mapping[str, str] | None = None,
     ) -> ProcessResult:
         self.appels.append((list(args), timeout))
-        return self.resultat
+        return self.outcome
 
 
 class RunnerInterdit:
@@ -107,7 +107,7 @@ class FabriqueDouble:
         return self.invocation
 
 
-def resultat(
+def outcome(
     *,
     returncode: int | None = 0,
     stdout: bytes = b"",
@@ -134,9 +134,9 @@ SUCCES_REEL: bytes = (
 
 def sortie(**champs) -> bytes:
     """Reponse SYNTHETIQUE, construite a partir de la forme observee."""
-    objet = {"command": "setNiveauM1 2", "value": 0.0, "raw": "OK", "error": ""}
-    objet.update(champs)
-    return json.dumps([objet]).encode("utf-8")
+    thing = {"command": "setNiveauM1 2", "value": 0.0, "raw": "OK", "error": ""}
+    thing.update(champs)
+    return json.dumps([thing]).encode("utf-8")
 
 
 def adaptateur(res: ProcessResult, *, config: VclientConfig = CONFIG):
@@ -153,7 +153,7 @@ def adaptateur(res: ProcessResult, *, config: VclientConfig = CONFIG):
 
 def test_l_adaptateur_complet_satisfait_le_protocol_vclient() -> None:
     """Obligation 1 de W4-A §18 : `VClient` exige `read` ET `write`."""
-    adapt, _ = adaptateur(resultat())
+    adapt, _ = adaptateur(outcome())
     assert isinstance(adapt, VClient)
     assert callable(adapt.read) and callable(adapt.write)
 
@@ -171,7 +171,7 @@ def test_le_lecteur_seul_reste_en_lecture_seule() -> None:
 
 def test_la_signature_reelle_de_w4c_donne_ok() -> None:
     """Rejoue la sortie terrain a l'octet pres (W4-C §16.3) : rc 0, stderr vide."""
-    adapt, _ = adaptateur(resultat(returncode=0, stdout=SUCCES_REEL, stderr=b""))
+    adapt, _ = adaptateur(outcome(returncode=0, stdout=SUCCES_REEL, stderr=b""))
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is TransportStatus.OK
     assert r.ok is True
@@ -184,13 +184,13 @@ def test_la_ligne_d_invocation_est_celle_caracterisee() -> None:
     dernier. Les deux ordres se valent pour un analyseur d'options ; seul
     celui-ci a ete observe en ecriture, et c'est le seul motif de ce choix.
     """
-    adapt, runner = adaptateur(resultat(stdout=SUCCES_REEL))
+    adapt, runner = adaptateur(outcome(stdout=SUCCES_REEL))
     adapt.write("setNiveauM1", 2.0)
     args, timeout = runner.appels[0]
     assert args == [
         "vclient", "-J", "-h", "demon.test", "-p", "4242", "-c", "setNiveauM1 2",
     ]
-    assert timeout == 5.0
+    assert timeout == 4.0  # not `read_timeout_s`, which is 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -209,16 +209,16 @@ def test_value_n_est_jamais_consulte_pour_classer(valeur_json: float) -> None:
     Ce test tue deux implementations naives a la fois : `value == cible` et
     `value != 0`.
     """
-    adapt, _ = adaptateur(resultat(stdout=sortie(value=valeur_json)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(value=valeur_json)))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.OK
 
 
 def test_value_absente_rend_la_sortie_inexploitable() -> None:
     """Ignorer `value` n'est pas l'omettre : la structure reste verifiee."""
-    charge = json.dumps(
+    body = json.dumps(
         [{"command": "setNiveauM1 2", "raw": "OK", "error": ""}]
     ).encode("utf-8")
-    adapt, _ = adaptateur(resultat(stdout=charge))
+    adapt, _ = adaptateur(outcome(stdout=body))
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
 
@@ -264,13 +264,13 @@ def test_un_autre_raw_n_est_pas_la_signature(raw_synthetique: str) -> None:
     Toutes ces chaines sont SYNTHETIQUES et n'ont jamais ete observees. Aucune
     n'est `"OK"` : aucune ne doit donner `OK`, si « positive » qu'elle paraisse.
     """
-    adapt, _ = adaptateur(resultat(stdout=sortie(raw=raw_synthetique)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(raw=raw_synthetique)))
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is TransportStatus.TRANSPORT_ERROR
 
 
 def test_un_raw_non_textuel_n_est_pas_la_signature() -> None:
-    adapt, _ = adaptateur(resultat(stdout=sortie(raw=1)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(raw=1)))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.TRANSPORT_ERROR
 
 
@@ -280,7 +280,7 @@ def test_un_raw_non_textuel_n_est_pas_la_signature() -> None:
 
 
 def test_un_code_retour_non_nul_n_est_pas_la_signature() -> None:
-    adapt, _ = adaptateur(resultat(returncode=1, stdout=SUCCES_REEL))
+    adapt, _ = adaptateur(outcome(returncode=1, stdout=SUCCES_REEL))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.TRANSPORT_ERROR
 
 
@@ -291,18 +291,18 @@ def test_un_stderr_non_vide_n_est_pas_la_signature() -> None:
     W4-A §9.3 le fait entrer dans la signature : « `stderr` vide, 0 octet ». Le
     contrat decide, pas la symetrie.
     """
-    adapt, _ = adaptateur(resultat(stdout=SUCCES_REEL, stderr=b"quelque chose"))
+    adapt, _ = adaptateur(outcome(stdout=SUCCES_REEL, stderr=b"quelque chose"))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.TRANSPORT_ERROR
 
 
 def test_un_error_non_vide_n_est_pas_la_signature() -> None:
-    adapt, _ = adaptateur(resultat(stdout=sortie(error="ERR: quelque chose")))
+    adapt, _ = adaptateur(outcome(stdout=sortie(error="ERR: quelque chose")))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.TRANSPORT_ERROR
 
 
 def test_un_code_retour_nul_ne_suffit_jamais() -> None:
     """W4-A §9.2 : `returncode == 0` **MUST NOT** produire un statut favorable."""
-    adapt, _ = adaptateur(resultat(returncode=0, stdout=b"", stderr=b""))
+    adapt, _ = adaptateur(outcome(returncode=0, stdout=b"", stderr=b""))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.UNUSABLE_OUTPUT
 
 
@@ -319,7 +319,7 @@ def test_la_signature_de_demon_injoignable_n_est_pas_transposee() -> None:
     comporte de meme, et W4-C n'a provoque aucune panne. Le repli conservateur
     est donc attendu.
     """
-    adapt, _ = adaptateur(resultat(returncode=1, stdout=b"", stderr=b""))
+    adapt, _ = adaptateur(outcome(returncode=1, stdout=b"", stderr=b""))
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is not TransportStatus.DAEMON_UNREACHABLE
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
@@ -332,7 +332,7 @@ def test_la_signature_de_commande_inconnue_n_est_pas_transposee() -> None:
     exactement la faute que §12.3 interdit.
     """
     adapt, _ = adaptateur(
-        resultat(returncode=0, stdout=sortie(error="ERR: command unknown"))
+        outcome(returncode=0, stdout=sortie(error="ERR: command unknown"))
     )
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is not TransportStatus.UNKNOWN_COMMAND
@@ -355,7 +355,7 @@ def test_ces_deux_statuts_sont_absents_du_module() -> None:
 def test_echec_de_lancement_donne_transport_error() -> None:
     """Ligne 1 : C6 ne ratifie pas `CLIENT_UNAVAILABLE`, on reste prudent."""
     adapt, _ = adaptateur(
-        resultat(returncode=None, launch_failed=True, launch_error="FileNotFoundError")
+        outcome(returncode=None, launch_failed=True, launch_error="FileNotFoundError")
     )
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is TransportStatus.TRANSPORT_ERROR
@@ -364,18 +364,18 @@ def test_echec_de_lancement_donne_transport_error() -> None:
 
 def test_delai_epuise_donne_timeout() -> None:
     """Ligne 2. W4-A §10.1 : n'affirme rien sur l'emission."""
-    adapt, _ = adaptateur(resultat(returncode=None, timed_out=True))
+    adapt, _ = adaptateur(outcome(returncode=None, timed_out=True))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.TIMEOUT
 
 
 def test_stdout_non_decodable_donne_unusable_output() -> None:
     """Ligne 3."""
-    adapt, _ = adaptateur(resultat(stdout=b"\xff\xfe invalide"))
+    adapt, _ = adaptateur(outcome(stdout=b"\xff\xfe invalide"))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.UNUSABLE_OUTPUT
 
 
 @pytest.mark.parametrize(
-    "charge",
+    "body",
     [
         b"pas du json",
         b"{}",
@@ -387,21 +387,21 @@ def test_stdout_non_decodable_donne_unusable_output() -> None:
         b'[{"command":"setNiveauM1 2","value":0.0,"raw":"OK","error":7}]',
     ],
 )
-def test_forme_inattendue_donne_unusable_output(charge: bytes) -> None:
+def test_forme_inattendue_donne_unusable_output(body: bytes) -> None:
     """Ligne 4 : toute ambiguite de structure est un echec, jamais un succes."""
-    adapt, _ = adaptateur(resultat(stdout=charge))
+    adapt, _ = adaptateur(outcome(stdout=body))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.UNUSABLE_OUTPUT
 
 
 def test_un_echo_qui_ne_correspond_pas_est_inexploitable() -> None:
     """On ne saurait pas de quelle invocation la reponse parle."""
-    adapt, _ = adaptateur(resultat(stdout=sortie(command="setNiveauM1 7")))
+    adapt, _ = adaptateur(outcome(stdout=sortie(command="setNiveauM1 7")))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.UNUSABLE_OUTPUT
 
 
 def test_l_echo_attendu_porte_la_commande_ET_l_argument() -> None:
     """Difference etablie par W4-C : en lecture le nom seul, en ecriture les deux."""
-    adapt, _ = adaptateur(resultat(stdout=sortie(command="setNiveauM1")))
+    adapt, _ = adaptateur(outcome(stdout=sortie(command="setNiveauM1")))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.UNUSABLE_OUTPUT
 
 
@@ -413,13 +413,13 @@ def test_l_echo_attendu_porte_la_commande_ET_l_argument() -> None:
 @pytest.mark.parametrize(
     "res",
     [
-        resultat(stdout=SUCCES_REEL),
-        resultat(returncode=None, timed_out=True),
-        resultat(returncode=None, launch_failed=True, launch_error="OSError"),
-        resultat(returncode=3, stdout=b"pas du json"),
-        resultat(returncode=0, stdout=b""),
-        resultat(stdout=sortie(raw="SUCCESS")),
-        resultat(stdout=sortie(error="ERR: quelque chose")),
+        outcome(stdout=SUCCES_REEL),
+        outcome(returncode=None, timed_out=True),
+        outcome(returncode=None, launch_failed=True, launch_error="OSError"),
+        outcome(returncode=3, stdout=b"pas du json"),
+        outcome(returncode=0, stdout=b""),
+        outcome(stdout=sortie(raw="SUCCESS")),
+        outcome(stdout=sortie(error="ERR: quelque chose")),
     ],
 )
 def test_un_appel_declenche_au_plus_une_invocation(res: ProcessResult) -> None:
@@ -456,7 +456,7 @@ def test_aucune_boucle_ni_reessai_dans_le_source() -> None:
 
 def test_l_adaptateur_ne_relit_jamais_pour_confirmer() -> None:
     """Obligation 16 : la confirmation appartient au coeur."""
-    adapt, runner = adaptateur(resultat(stdout=SUCCES_REEL))
+    adapt, runner = adaptateur(outcome(stdout=SUCCES_REEL))
     adapt.write("setNiveauM1", 2.0)
     assert len(runner.appels) == 1
     args, _ = runner.appels[0]
@@ -486,12 +486,12 @@ def test_un_nom_invalide_leve_avant_toute_invocation(mauvais: str) -> None:
 @pytest.mark.parametrize(
     "res",
     [
-        resultat(stdout=SUCCES_REEL),
-        resultat(returncode=None, timed_out=True),
-        resultat(returncode=None, launch_failed=True),
-        resultat(stdout=b"\xff\xfe"),
-        resultat(stdout=b"pas du json"),
-        resultat(stdout=sortie(raw="autre")),
+        outcome(stdout=SUCCES_REEL),
+        outcome(returncode=None, timed_out=True),
+        outcome(returncode=None, launch_failed=True),
+        outcome(stdout=b"\xff\xfe"),
+        outcome(stdout=b"pas du json"),
+        outcome(stdout=sortie(raw="autre")),
     ],
 )
 def test_aucune_issue_de_transport_ne_leve(res: ProcessResult) -> None:
@@ -518,7 +518,7 @@ def test_la_fabrique_est_reellement_substituable() -> None:
     """La frontiere A/B est effective : un double la remplace entierement."""
     double = FabriqueDouble(Invocation(args=["faux", "--x"], echo="echo-double"))
     runner = FauxRunner(
-        resultat(stdout=sortie(command="echo-double", raw="OK", error=""))
+        outcome(stdout=sortie(command="echo-double", raw="OK", error=""))
     )
     adapt = VClientCli(CONFIG, runner, invocation=double, clock=_horloge())
     r = adapt.write("setNiveauM1", 2.0)
@@ -529,16 +529,16 @@ def test_la_fabrique_est_reellement_substituable() -> None:
 
 def test_une_fabrique_sans_echo_n_invente_aucune_verification() -> None:
     double = FabriqueDouble(Invocation(args=["faux"], echo=""))
-    runner = FauxRunner(resultat(stdout=sortie(command="n'importe quoi")))
+    runner = FauxRunner(outcome(stdout=sortie(command="n'importe quoi")))
     adapt = VClientCli(CONFIG, runner, invocation=double, clock=_horloge())
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.OK
 
 
 @pytest.mark.parametrize(
-    "valeur,attendu", [(2.0, "2"), (-13.0, "-13"), (40.0, "40"), (0.0, "0"), (-0.0, "0")]
+    "value,attendu", [(2.0, "2"), (-13.0, "-13"), (40.0, "40"), (0.0, "0"), (-0.0, "0")]
 )
-def test_le_rendu_entier_est_celui_caracterise(valeur: float, attendu: str) -> None:
-    assert VclientWriteInvocation.render(valeur) == attendu
+def test_le_rendu_entier_est_celui_caracterise(value: float, attendu: str) -> None:
+    assert VclientWriteInvocation.render(value) == attendu
 
 
 def test_le_rendu_est_deterministe() -> None:
@@ -547,11 +547,11 @@ def test_le_rendu_est_deterministe() -> None:
     assert fab.build("setNiveauM1", 2.0) == fab.build("setNiveauM1", 2.0)
 
 
-@pytest.mark.parametrize("valeur", [float("nan"), float("inf"), float("-inf")])
-def test_une_valeur_non_finie_est_refusee_et_non_devinee(valeur: float) -> None:
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_une_valeur_non_finie_est_refusee_et_non_devinee(value: float) -> None:
     """Le refus des non-finies est INCHANGE : aucune forme ne les represente."""
     with pytest.raises(UnrenderableValue):
-        VclientWriteInvocation.render(valeur)
+        VclientWriteInvocation.render(value)
 
 
 # ---------------------------------------------------------------------------
@@ -560,14 +560,14 @@ def test_une_valeur_non_finie_est_refusee_et_non_devinee(valeur: float) -> None:
 
 
 @pytest.mark.parametrize(
-    "valeur,attendu",
+    "value,attendu",
     [(1.9, "1.9"), (0.2, "0.2"), (3.5, "3.5"), (2.5, "2.5"), (-0.5, "-0.5")],
 )
 def test_le_rendu_decimal_est_positionnel_et_pointe(
-    valeur: float, attendu: str
+    value: float, attendu: str
 ) -> None:
     """La forme est celle que le demon parse par `atof` et que le pont emet."""
-    assert VclientWriteInvocation.render(valeur) == attendu
+    assert VclientWriteInvocation.render(value) == attendu
 
 
 def test_le_rendu_entier_ne_devient_pas_decimal() -> None:
@@ -576,10 +576,10 @@ def test_le_rendu_entier_ne_devient_pas_decimal() -> None:
     C'est l'invariant que la forme decimale ne doit surtout pas emporter avec
     elle : trois des quatre roles du profil de production sont entiers.
     """
-    for valeur in (16.0, 15.0, 11.0, 10.0, 2.0, -13.0, 40.0, 0.0, -0.0):
-        rendu = VclientWriteInvocation.render(valeur)
-        assert "." not in rendu, valeur
-        assert rendu == str(int(valeur))
+    for value in (16.0, 15.0, 11.0, 10.0, 2.0, -13.0, 40.0, 0.0, -0.0):
+        rendu = VclientWriteInvocation.render(value)
+        assert "." not in rendu, value
+        assert rendu == str(int(value))
 
 
 _CRANS_DE_PENTE = [round(k / 10, 1) for k in range(2, 36)]
@@ -648,7 +648,7 @@ def test_une_valeur_irrepresentable_ne_lance_aucun_processus() -> None:
     )
     r = adapt.write("setNiveauM1", float("nan"))
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "non fabricable" in r.detail
+    assert "cannot build invocation" in r.detail
 
 
 def test_la_fabrique_ne_porte_aucune_constante_de_site() -> None:
@@ -678,7 +678,7 @@ def test_aucun_shell_ni_concatenation_dans_la_ligne() -> None:
 def test_le_diagnostic_est_borne() -> None:
     """`detail` porte un extrait, jamais la sortie entiere (W4-A §17)."""
     enorme = ("x" * 5000).encode("utf-8")
-    adapt, _ = adaptateur(resultat(stdout=enorme))
+    adapt, _ = adaptateur(outcome(stdout=enorme))
     detail = adapt.write("setNiveauM1", 2.0).detail
     assert len(detail) < 600
     assert "x" in detail
@@ -807,7 +807,7 @@ def test_un_espacement_interne_n_emet_rien(mauvais: str) -> None:
     )
     r = adapt.write(mauvais, 2.0)
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "non fabricable" in r.detail
+    assert "cannot build invocation" in r.detail
 
 
 def test_les_noms_a_espacement_de_bordure_restent_refuses_par_le_lecteur() -> None:
@@ -833,7 +833,7 @@ def test_le_lecteur_n_a_pas_ete_durci_par_les_besoins_de_l_ecriture() -> None:
 
 
 def test_la_commande_normale_reste_acceptee() -> None:
-    adapt, _ = adaptateur(resultat(stdout=SUCCES_REEL))
+    adapt, _ = adaptateur(outcome(stdout=SUCCES_REEL))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.OK
 
 
@@ -856,7 +856,7 @@ def test_un_value_non_numerique_ne_peut_jamais_donner_ok(non_numerique) -> None:
 
     Ce controle porte sur le TYPE, jamais sur la grandeur.
     """
-    adapt, _ = adaptateur(resultat(stdout=sortie(value=non_numerique)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(value=non_numerique)))
     r = adapt.write("setNiveauM1", 2.0)
     assert r.status is not TransportStatus.OK
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
@@ -865,7 +865,7 @@ def test_un_value_non_numerique_ne_peut_jamais_donner_ok(non_numerique) -> None:
 @pytest.mark.parametrize("numerique", [0, 0.0, 2, 2.0, 42, -1, 1e9, -0.0])
 def test_toute_grandeur_numerique_donne_le_meme_verdict(numerique) -> None:
     """La grandeur reste ignoree : entier ou flottant, nul ou non, meme verdict."""
-    adapt, _ = adaptateur(resultat(stdout=sortie(value=numerique)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(value=numerique)))
     assert adapt.write("setNiveauM1", 2.0).status is TransportStatus.OK
 
 
@@ -879,7 +879,7 @@ def test_la_grandeur_de_value_n_est_lue_nulle_part_dans_le_source() -> None:
         encoding="utf-8"
     )
     corps = source.split('"""', 2)[2]
-    for interdit in ('value"] == ', 'value"] != ', "valeur == 0", "valeur != 0"):
+    for interdit in ('value"] == ', 'value"] != ', "value == 0", "value != 0"):
         assert interdit not in corps, f"grandeur de value lue : {interdit}"
 
 
@@ -889,14 +889,14 @@ def test_la_grandeur_de_value_n_est_lue_nulle_part_dans_le_source() -> None:
 
 
 def test_un_raw_tres_long_ne_deborde_pas_le_detail() -> None:
-    adapt, _ = adaptateur(resultat(stdout=sortie(raw="R" * 5000)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(raw="R" * 5000)))
     detail = adapt.write("setNiveauM1", 2.0).detail
     assert len(detail) < 900
     assert "R" in detail
 
 
 def test_un_error_tres_long_ne_deborde_pas_le_detail() -> None:
-    adapt, _ = adaptateur(resultat(stdout=sortie(error="E" * 5000)))
+    adapt, _ = adaptateur(outcome(stdout=sortie(error="E" * 5000)))
     detail = adapt.write("setNiveauM1", 2.0).detail
     assert len(detail) < 900
     assert "E" in detail
@@ -904,7 +904,7 @@ def test_un_error_tres_long_ne_deborde_pas_le_detail() -> None:
 
 def test_raw_error_et_flux_longs_ensemble_restent_bornes() -> None:
     """Le pire cas : toutes les sources de diagnostic saturees a la fois."""
-    charge = json.dumps(
+    body = json.dumps(
         [
             {
                 "command": "setNiveauM1 2",
@@ -914,7 +914,7 @@ def test_raw_error_et_flux_longs_ensemble_restent_bornes() -> None:
             }
         ]
     ).encode("utf-8")
-    adapt, _ = adaptateur(resultat(stdout=charge, stderr=b"S" * 9000))
+    adapt, _ = adaptateur(outcome(stdout=body, stderr=b"S" * 9000))
     detail = adapt.write("setNiveauM1", 2.0).detail
     assert len(detail) < 1200
 
@@ -935,7 +935,7 @@ def test_une_valeur_de_type_invalide_est_refusee_sans_processus(mauvaise) -> Non
     )
     r = adapt.write("setNiveauM1", mauvaise)
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "non fabricable" in r.detail
+    assert "cannot build invocation" in r.detail
 
 
 @pytest.mark.parametrize("mauvaise", ["deux", None, [2], True])
@@ -1019,18 +1019,18 @@ def _symboles_appeles(arbre: ast.AST) -> set[str]:
     alias: dict[str, str] = {}
     for noeud in ast.walk(arbre):
         if isinstance(noeud, ast.ImportFrom):
-            for nom in noeud.names:
-                alias[nom.asname or nom.name] = nom.name
+            for name in noeud.names:
+                alias[name.asname or name.name] = name.name
 
     appeles: set[str] = set()
     for noeud in ast.walk(arbre):
         if not isinstance(noeud, ast.Call):
             continue
-        cible = noeud.func
-        if isinstance(cible, ast.Name):
-            appeles.add(alias.get(cible.id, cible.id))
-        elif isinstance(cible, ast.Attribute):
-            appeles.add(cible.attr)
+        target = noeud.func
+        if isinstance(target, ast.Name):
+            appeles.add(alias.get(target.id, target.id))
+        elif isinstance(target, ast.Attribute):
+            appeles.add(target.attr)
     return appeles
 
 
@@ -1074,12 +1074,12 @@ def test_seul_lifecycle_compose_la_voie_ecrivable() -> None:
     `tests/test_w4e2_composition.py::test_seul_lifecycle_consulte_l_autorite_d_activation`.
     """
     fautifs = []
-    for fichier in _modules_production():
-        if fichier.name == _LIEU_DE_DECISION:
+    for file in _modules_production():
+        if file.name == _LIEU_DE_DECISION:
             continue
-        arbre = ast.parse(fichier.read_text(encoding="utf-8"))
+        arbre = ast.parse(file.read_text(encoding="utf-8"))
         for symbole in sorted(_symboles_appeles(arbre) & _SYMBOLES_DE_COMPOSITION):
-            fautifs.append(f"{fichier.as_posix()} appelle {symbole}")
+            fautifs.append(f"{file.as_posix()} appelle {symbole}")
     assert fautifs == []
 
     # Et le lieu autorise les appelle bien tous les quatre : la barriere ne doit
@@ -1171,18 +1171,18 @@ def test_les_implementations_de_write_forment_une_liste_fermee() -> None:
     La seule exemption porte sur la DECLARATION du Protocol, dont le corps est
     `...` — et un test voisin verifie que c'est bien le cas.
     """
-    racine = _SRC
+    root = _SRC
     implementations = []
-    for fichier in _modules_production():
-        relatif = fichier.relative_to(racine).as_posix()
-        if relatif == _DECLARATION_DE_PROTOCOL:
+    for file in _modules_production():
+        relative = file.relative_to(root).as_posix()
+        if relative == _DECLARATION_DE_PROTOCOL:
             continue
-        for noeud in ast.walk(ast.parse(fichier.read_text(encoding="utf-8"))):
+        for noeud in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
             if (
                 isinstance(noeud, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and noeud.name == "write"
             ):
-                implementations.append(relatif)
+                implementations.append(relative)
     assert sorted(implementations) == [
         "adapters/vclient_write.py",  # PRODUCTION — le seul ecrivain reel
         "testing/fake_vclient.py",  # DOUBLE — infrastructure de test declaree
@@ -1241,7 +1241,7 @@ class RunnerQuiConsommeDuTemps:
 def test_l_observation_porte_les_cinq_elements_exiges() -> None:
     """`G.2` §16 item 4 : invocation, stdout, stderr, code retour, duree."""
     horloge = _horloge()
-    res = resultat(returncode=0, stdout=SUCCES_REEL, stderr=b"")
+    res = outcome(returncode=0, stdout=SUCCES_REEL, stderr=b"")
     adapt = VClientCli(
         CONFIG,
         RunnerQuiConsommeDuTemps(horloge, res, 1.045),
@@ -1268,7 +1268,7 @@ def test_la_duree_vient_de_l_horloge_injectee_et_de_rien_d_autre() -> None:
     horloge = _horloge()
     adapt = VClientCli(
         CONFIG,
-        RunnerQuiConsommeDuTemps(horloge, resultat(stdout=SUCCES_REEL), 3.5),
+        RunnerQuiConsommeDuTemps(horloge, outcome(stdout=SUCCES_REEL), 3.5),
         invocation=VclientWriteInvocation(CONFIG),
         clock=horloge,
     )
@@ -1280,7 +1280,7 @@ def test_stdout_et_stderr_sont_integraux_et_separes() -> None:
     """Ni tronques, ni fusionnes — `W4-A` §18, obligation 5."""
     long_out = b"x" * 5000
     long_err = b"y" * 5000
-    adapt, _ = adaptateur(resultat(returncode=1, stdout=long_out, stderr=long_err))
+    adapt, _ = adaptateur(outcome(returncode=1, stdout=long_out, stderr=long_err))
 
     r = adapt.write("setNiveauM1", 2.0)
 
@@ -1293,7 +1293,7 @@ def test_stdout_et_stderr_sont_integraux_et_separes() -> None:
 
 def test_detail_reste_borne_meme_quand_l_observation_est_integrale() -> None:
     """« Un diagnostic se borne » — la phrase de W4-B reste vraie."""
-    adapt, _ = adaptateur(resultat(returncode=1, stdout=b"z" * 5000, stderr=b""))
+    adapt, _ = adaptateur(outcome(returncode=1, stdout=b"z" * 5000, stderr=b""))
     r = adapt.write("setNiveauM1", 2.0)
 
     assert len(r.detail) < 600
@@ -1302,7 +1302,7 @@ def test_detail_reste_borne_meme_quand_l_observation_est_integrale() -> None:
 
 def test_l_observation_existe_aussi_quand_l_ecriture_echoue() -> None:
     """La preuve vaut pour TOUTE issue : un echec se consigne comme un succes."""
-    adapt, _ = adaptateur(resultat(timed_out=True, returncode=None))
+    adapt, _ = adaptateur(outcome(timed_out=True, returncode=None))
     r = adapt.write("setNiveauM1", 2.0)
 
     assert r.status is TransportStatus.TIMEOUT
@@ -1342,7 +1342,7 @@ def test_l_observation_existe_quand_le_lancement_echoue() -> None:
         CONFIG,
         RunnerQuiConsommeDuTemps(
             horloge,
-            resultat(returncode=None, launch_failed=True, launch_error="OSError"),
+            outcome(returncode=None, launch_failed=True, launch_error="OSError"),
             0.25,
         ),
         invocation=VclientWriteInvocation(CONFIG),
@@ -1354,7 +1354,7 @@ def test_l_observation_existe_quand_le_lancement_echoue() -> None:
     # Le verdict de transport est INCHANGE : la table fermee de W4-A §9 statue
     # sans jamais consulter l'observation.
     assert r.status is TransportStatus.TRANSPORT_ERROR
-    assert "lancement impossible" in r.detail
+    assert "launch failed" in r.detail
 
     obs = r.observation
     assert obs is not None
@@ -1369,10 +1369,10 @@ def test_l_observation_existe_quand_le_lancement_echoue() -> None:
 def test_l_observation_ne_change_aucun_verdict() -> None:
     """La classification est calculee AVANT que l'observation soit attachee."""
     for res, attendu in (
-        (resultat(stdout=SUCCES_REEL), TransportStatus.OK),
-        (resultat(timed_out=True, returncode=None), TransportStatus.TIMEOUT),
-        (resultat(launch_failed=True, returncode=None), TransportStatus.TRANSPORT_ERROR),
-        (resultat(stdout=b"\xff\xfe"), TransportStatus.UNUSABLE_OUTPUT),
+        (outcome(stdout=SUCCES_REEL), TransportStatus.OK),
+        (outcome(timed_out=True, returncode=None), TransportStatus.TIMEOUT),
+        (outcome(launch_failed=True, returncode=None), TransportStatus.TRANSPORT_ERROR),
+        (outcome(stdout=b"\xff\xfe"), TransportStatus.UNUSABLE_OUTPUT),
     ):
         adapt, _ = adaptateur(res)
         assert adapt.write("setNiveauM1", 2.0).status is attendu
@@ -1380,13 +1380,13 @@ def test_l_observation_ne_change_aucun_verdict() -> None:
 
 def test_l_adaptateur_ne_retient_aucune_observation() -> None:
     """Ni rétention, ni etat : `W4-A` §14 — « sans etat au-dela de sa configuration »."""
-    adapt, _ = adaptateur(resultat(stdout=SUCCES_REEL))
+    adapt, _ = adaptateur(outcome(stdout=SUCCES_REEL))
     adapt.write("setNiveauM1", 2.0)
 
     porteurs = [
-        nom
-        for nom, valeur in vars(adapt).items()
-        if isinstance(valeur, (WriteObservation, WriteResult, bytes, list, tuple))
+        name
+        for name, value in vars(adapt).items()
+        if isinstance(value, (WriteObservation, WriteResult, bytes, list, tuple))
     ]
     assert porteurs == []
 
@@ -1394,7 +1394,7 @@ def test_l_adaptateur_ne_retient_aucune_observation() -> None:
 def test_aucune_journalisation_integrale_de_stdout_ni_stderr(caplog) -> None:
     """`W4-A` §17 ne les admet au journal que BORNES. Rendre n'est pas journaliser."""
     long_out = b"q" * 5000
-    adapt, _ = adaptateur(resultat(returncode=1, stdout=long_out, stderr=b"w" * 5000))
+    adapt, _ = adaptateur(outcome(returncode=1, stdout=long_out, stderr=b"w" * 5000))
 
     with caplog.at_level(0):
         adapt.write("setNiveauM1", 2.0)
@@ -1468,7 +1468,7 @@ def _adaptateur_avec_puits(res: ProcessResult, puits, horloge=None):
 
 def test_sans_puits_aucun_appel_n_a_lieu() -> None:
     """INERTE PAR DEFAUT — la branche de depot n'est meme pas prise."""
-    adapt, _ = adaptateur(resultat(stdout=SUCCES_REEL))
+    adapt, _ = adaptateur(outcome(stdout=SUCCES_REEL))
 
     r = adapt.write("setNiveauM1", 2.0)
 
@@ -1478,7 +1478,7 @@ def test_sans_puits_aucun_appel_n_a_lieu() -> None:
 
 def test_le_puits_recoit_l_observation_complete() -> None:
     puits = PuitsQuiCompte()
-    adapt = _adaptateur_avec_puits(resultat(stdout=SUCCES_REEL), puits)
+    adapt = _adaptateur_avec_puits(outcome(stdout=SUCCES_REEL), puits)
 
     adapt.write("setNiveauM1", 2.0)
 
@@ -1493,7 +1493,7 @@ def test_le_puits_recoit_l_observation_complete() -> None:
 def test_le_puits_recoit_la_meme_observation_que_le_resultat() -> None:
     """Une seule observation existe : celle rendue est celle deposee."""
     puits = PuitsQuiCompte()
-    adapt = _adaptateur_avec_puits(resultat(stdout=SUCCES_REEL), puits)
+    adapt = _adaptateur_avec_puits(outcome(stdout=SUCCES_REEL), puits)
 
     r = adapt.write("setNiveauM1", 2.0)
 
@@ -1503,12 +1503,12 @@ def test_le_puits_recoit_la_meme_observation_que_le_resultat() -> None:
 def test_un_puits_qui_leve_ne_change_ni_verdict_ni_detail(caplog) -> None:
     """Clause 3 : echec sans effet sur le verdict."""
     puits = PuitsQuiLeve()
-    adapt = _adaptateur_avec_puits(resultat(stdout=SUCCES_REEL), puits)
+    adapt = _adaptateur_avec_puits(outcome(stdout=SUCCES_REEL), puits)
 
     with caplog.at_level(logging.WARNING):
         avec = adapt.write("setNiveauM1", 2.0)
 
-    sans_adapt, _ = adaptateur(resultat(stdout=SUCCES_REEL))
+    sans_adapt, _ = adaptateur(outcome(stdout=SUCCES_REEL))
     sans = sans_adapt.write("setNiveauM1", 2.0)
 
     assert puits.appels == 1
@@ -1522,7 +1522,7 @@ def test_un_puits_qui_leve_ne_change_ni_verdict_ni_detail(caplog) -> None:
 
 def test_un_puits_qui_leve_ne_change_pas_l_observation_rendue() -> None:
     """L'`ACK` du coeur se construit sur ce `WriteResult` : il est intact."""
-    adapt = _adaptateur_avec_puits(resultat(stdout=SUCCES_REEL), PuitsQuiLeve())
+    adapt = _adaptateur_avec_puits(outcome(stdout=SUCCES_REEL), PuitsQuiLeve())
 
     r = adapt.write("setNiveauM1", 2.0)
 
@@ -1540,7 +1540,7 @@ def test_un_puits_LENT_ne_change_ni_verdict_ni_duree() -> None:
     """
     horloge = _horloge()
     puits = PuitsLent(horloge, 30.0)
-    adapt = _adaptateur_avec_puits(resultat(stdout=SUCCES_REEL), puits, horloge)
+    adapt = _adaptateur_avec_puits(outcome(stdout=SUCCES_REEL), puits, horloge)
 
     r = adapt.write("setNiveauM1", 2.0)
 
@@ -1553,7 +1553,7 @@ def test_le_puits_recoit_aussi_les_ecritures_en_echec() -> None:
     """Une preuve vaut pour toute issue, pas seulement pour les succes."""
     puits = PuitsQuiCompte()
     adapt = _adaptateur_avec_puits(
-        resultat(returncode=None, launch_failed=True, launch_error="OSError"), puits
+        outcome(returncode=None, launch_failed=True, launch_error="OSError"), puits
     )
 
     r = adapt.write("setNiveauM1", 2.0)
@@ -1582,13 +1582,13 @@ def test_aucun_depot_si_le_lanceur_n_a_jamais_ete_appele() -> None:
 
 def test_l_adaptateur_ne_retient_aucune_observation_meme_avec_un_puits() -> None:
     puits = PuitsQuiCompte()
-    adapt = _adaptateur_avec_puits(resultat(stdout=SUCCES_REEL), puits)
+    adapt = _adaptateur_avec_puits(outcome(stdout=SUCCES_REEL), puits)
     adapt.write("setNiveauM1", 2.0)
 
     porteurs = [
-        nom
-        for nom, valeur in vars(adapt).items()
-        if isinstance(valeur, (WriteObservation, WriteResult, bytes))
+        name
+        for name, value in vars(adapt).items()
+        if isinstance(value, (WriteObservation, WriteResult, bytes))
     ]
     assert porteurs == []
 
@@ -1626,7 +1626,7 @@ def test_un_echec_partiel_de_depot_n_a_aucun_impact_metier(tmp_path, caplog) -> 
     (tmp_path / "01-ecriture.err").write_bytes(b"anterieur")
     horloge = _horloge()
     adapt = _adaptateur_avec_puits(
-        resultat(stdout=SUCCES_REEL), FileEvidenceSink(tmp_path, clock=horloge), horloge
+        outcome(stdout=SUCCES_REEL), FileEvidenceSink(tmp_path, clock=horloge), horloge
     )
 
     with caplog.at_level(logging.WARNING):

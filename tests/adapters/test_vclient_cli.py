@@ -33,7 +33,7 @@ FIXTURES = pathlib.Path(__file__).parent.parent / "fixtures" / "vclient"
 class FauxRunner:
     """Rend un resultat programme et enregistre l'appel recu."""
 
-    resultat: ProcessResult
+    outcome: ProcessResult
     appels: list[tuple[list[str], float, Mapping[str, str] | None]] = field(default_factory=list)
 
     def run(
@@ -43,10 +43,10 @@ class FauxRunner:
         env: Mapping[str, str] | None = None,
     ) -> ProcessResult:
         self.appels.append((list(args), timeout, env))
-        return self.resultat
+        return self.outcome
 
 
-def resultat(
+def outcome(
     *,
     returncode: int | None = 0,
     stdout: bytes = b"",
@@ -77,11 +77,11 @@ def lecteur(res: ProcessResult, **surcharges: object) -> tuple[VClientCliReader,
     return VClientCliReader(VclientConfig(**params), faux), faux  # type: ignore[arg-type]
 
 
-def fixture(nom: str) -> ProcessResult:
+def fixture(name: str) -> ProcessResult:
     """Rejoue une fixture C5 telle quelle, en octets."""
-    f = json.loads((FIXTURES / f"{nom}.json").read_text(encoding="utf-8"))
+    f = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
     r = f["result"]
-    return resultat(
+    return outcome(
         returncode=r["returncode"],
         stdout=base64.b64decode(r["stdout_b64"]),
         stderr=base64.b64decode(r["stderr_b64"]),
@@ -89,14 +89,14 @@ def fixture(nom: str) -> ProcessResult:
 
 
 def json_lecture(command: str = "getTempKist", **champs: object) -> bytes:
-    objet: dict[str, object] = {
+    thing: dict[str, object] = {
         "command": command,
         "value": 28.0,
         "raw": "28.000000 Grad Celsius",
         "error": "",
     }
-    objet.update(champs)
-    return (json.dumps([objet]) + "\n").encode()
+    thing.update(champs)
+    return (json.dumps([thing]) + "\n").encode()
 
 
 # ----------------------------------------------------------
@@ -158,21 +158,21 @@ def test_une_seule_commande_par_invocation() -> None:
 
 
 @pytest.mark.parametrize(
-    ("nom", "motif"),
+    ("name", "why"),
     [
-        ("", "non vide"),
-        (" getTempKist", "espaces"),
-        ("getTempKist ", "espaces"),
-        ("getTemp\nKist", "controle"),
-        ("getTemp\x00Kist", "controle"),
-        ("getTempKist,getTempA", "virgule"),
+        ("", "non-empty string"),
+        (" getTempKist", "whitespace"),
+        ("getTempKist ", "whitespace"),
+        ("getTemp\nKist", "control character"),
+        ("getTemp\x00Kist", "control character"),
+        ("getTempKist,getTempA", "comma"),
         ("-J", "option"),
     ],
 )
-def test_noms_de_commande_refuses_avant_toute_invocation(nom: str, motif: str) -> None:
+def test_noms_de_commande_refuses_avant_toute_invocation(name: str, why: str) -> None:
     lect, faux = lecteur(fixture("read_ok_json"))
-    with pytest.raises(InvalidCommandName, match=motif):
-        lect.read(nom)
+    with pytest.raises(InvalidCommandName, match=why):
+        lect.read(name)
     assert faux.appels == [], "aucun processus ne doit avoir ete sollicite"
 
 
@@ -197,7 +197,7 @@ def test_lecture_reussie_depuis_la_fixture_c5() -> None:
 
 
 def test_la_valeur_provient_du_champ_value_et_non_de_raw() -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(value=31.5, raw="99.9 Grad Celsius")))
+    lect, _ = lecteur(outcome(stdout=json_lecture(value=31.5, raw="99.9 Grad Celsius")))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.OK
     assert r.value == pytest.approx(31.5)
@@ -210,27 +210,27 @@ def test_la_valeur_provient_du_champ_value_et_non_de_raw() -> None:
 
 def test_commande_inconnue_depuis_la_fixture_c5() -> None:
     """La fixture JSON est la forme reellement utilisee par l'adaptateur (`-J`)."""
-    nom = "boilerack_c5_commande_inexistante_20260802"
+    name = "boilerack_c5_commande_inexistante_20260802"
     lect, _ = lecteur(fixture("unknown_command_json"))
-    r = lect.read(nom)
+    r = lect.read(name)
     assert r.status is TransportStatus.UNKNOWN_COMMAND
     assert r.value is None
 
 
 def test_la_forme_texte_n_est_pas_exploitee_par_l_adaptateur() -> None:
     """L'adaptateur n'emet que `-J` ; une sortie texte est structurellement invalide."""
-    nom = "boilerack_c5_commande_inexistante_20260802"
+    name = "boilerack_c5_commande_inexistante_20260802"
     lect, _ = lecteur(fixture("unknown_command_text"))
-    r = lect.read(nom)
+    r = lect.read(name)
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
 
 
 @pytest.mark.parametrize(
-    "erreur",
-    ["ERR: something else", "ERR:", "erreur", "server error", "ERR: command unknown "],
+    "error",
+    ["ERR: something else", "ERR:", "error", "server error", "ERR: command unknown "],
 )
-def test_seul_le_signal_exact_donne_commande_inconnue(erreur: str) -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(error=erreur)))
+def test_seul_le_signal_exact_donne_commande_inconnue(error: str) -> None:
+    lect, _ = lecteur(outcome(stdout=json_lecture(error=error)))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.TRANSPORT_ERROR
     assert r.status is not TransportStatus.UNKNOWN_COMMAND
@@ -238,7 +238,7 @@ def test_seul_le_signal_exact_donne_commande_inconnue(erreur: str) -> None:
 
 def test_stderr_seul_ne_classe_jamais_en_commande_inconnue() -> None:
     """`stderr` peut porter le message alors que `stdout` est un succes bien forme."""
-    lect, _ = lecteur(resultat(stdout=json_lecture(), stderr=b"SRV ERR: command unknown\n"))
+    lect, _ = lecteur(outcome(stdout=json_lecture(), stderr=b"SRV ERR: command unknown\n"))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.OK
 
@@ -268,7 +268,7 @@ def test_demon_injoignable_depuis_la_fixture_c5() -> None:
 def test_la_signature_du_demon_injoignable_n_est_pas_generalisee(
     rc: int, out: bytes, err: bytes
 ) -> None:
-    lect, _ = lecteur(resultat(returncode=rc, stdout=out, stderr=err))
+    lect, _ = lecteur(outcome(returncode=rc, stdout=out, stderr=err))
     r = lect.read("getTempKist")
     assert r.status is not TransportStatus.DAEMON_UNREACHABLE
 
@@ -276,7 +276,7 @@ def test_la_signature_du_demon_injoignable_n_est_pas_generalisee(
 def test_client_absent_donne_transport_error() -> None:
     """C6 ne ratifie pas `CLIENT_UNAVAILABLE` : on reste prudent."""
     lect, _ = lecteur(
-        resultat(returncode=None, launch_failed=True, launch_error="FileNotFoundError")
+        outcome(returncode=None, launch_failed=True, launch_error="FileNotFoundError")
     )
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.TRANSPORT_ERROR
@@ -285,19 +285,19 @@ def test_client_absent_donne_transport_error() -> None:
 
 def test_permission_refusee_donne_aussi_transport_error() -> None:
     lect, _ = lecteur(
-        resultat(returncode=None, launch_failed=True, launch_error="PermissionError")
+        outcome(returncode=None, launch_failed=True, launch_error="PermissionError")
     )
     assert lect.read("getTempKist").status is TransportStatus.TRANSPORT_ERROR
 
 
 def test_timeout_externe() -> None:
-    lect, _ = lecteur(resultat(returncode=None, timed_out=True))
+    lect, _ = lecteur(outcome(returncode=None, timed_out=True))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.TIMEOUT
 
 
 def test_une_sortie_partielle_en_timeout_n_est_jamais_exploitee() -> None:
-    lect, _ = lecteur(resultat(returncode=None, timed_out=True, stdout=json_lecture()))
+    lect, _ = lecteur(outcome(returncode=None, timed_out=True, stdout=json_lecture()))
     assert lect.read("getTempKist").status is TransportStatus.TIMEOUT
 
 
@@ -307,77 +307,77 @@ def test_une_sortie_partielle_en_timeout_n_est_jamais_exploitee() -> None:
 
 
 @pytest.mark.parametrize(
-    ("charge", "motif"),
+    ("body", "why"),
     [
-        (b"pas du json\n", "JSON invalide"),
-        (b"", "JSON invalide"),
-        (b'{"command":"getTempKist"}\n', "racine JSON non liste"),
-        (b'"une chaine"\n', "racine JSON non liste"),
-        (b"[]\n", "liste JSON vide"),
+        (b"pas du json\n", "invalid JSON"),
+        (b"", "invalid JSON"),
+        (b'{"command":"getTempKist"}\n', "JSON root is not a list"),
+        (b'"une chaine"\n', "JSON root is not a list"),
+        (b"[]\n", "empty JSON list"),
         (b'[{"command":"a","value":1,"raw":"","error":""},'
-         b'{"command":"b","value":2,"raw":"","error":""}]\n', "ambigue"),
-        (b'["pas un objet"]\n', "non objet"),
+         b'{"command":"b","value":2,"raw":"","error":""}]\n', "ambiguous response"),
+        (b'["pas un objet"]\n', "not an object"),
     ],
 )
-def test_structures_inexploitables(charge: bytes, motif: str) -> None:
-    lect, _ = lecteur(resultat(stdout=charge))
+def test_structures_inexploitables(body: bytes, why: str) -> None:
+    lect, _ = lecteur(outcome(stdout=body))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert motif in r.detail
+    assert why in r.detail
 
 
 def test_commande_differente_de_celle_demandee() -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(command="getTempA")))
+    lect, _ = lecteur(outcome(stdout=json_lecture(command="getTempA")))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "commande inattendue" in r.detail
+    assert "unexpected command" in r.detail
 
 
 @pytest.mark.parametrize("absent", ["command", "value", "raw", "error"])
 def test_champ_manquant(absent: str) -> None:
-    objet = {"command": "getTempKist", "value": 28.0, "raw": "x", "error": ""}
-    del objet[absent]
-    lect, _ = lecteur(resultat(stdout=(json.dumps([objet]) + "\n").encode()))
+    thing = {"command": "getTempKist", "value": 28.0, "raw": "x", "error": ""}
+    del thing[absent]
+    lect, _ = lecteur(outcome(stdout=(json.dumps([thing]) + "\n").encode()))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
     assert absent in r.detail
 
 
-@pytest.mark.parametrize("valeur", ["28.0", None, [28.0], {"v": 28.0}])
-def test_value_non_numerique(valeur: object) -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(value=valeur)))
+@pytest.mark.parametrize("value", ["28.0", None, [28.0], {"v": 28.0}])
+def test_value_non_numerique(value: object) -> None:
+    lect, _ = lecteur(outcome(stdout=json_lecture(value=value)))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non numerique" in r.detail
+    assert "non-numeric value" in r.detail
 
 
-@pytest.mark.parametrize("valeur", [True, False])
-def test_value_booleenne_refusee(valeur: bool) -> None:
+@pytest.mark.parametrize("value", [True, False])
+def test_value_booleenne_refusee(value: bool) -> None:
     """`isinstance(True, int)` vaut True en Python : la garde doit etre explicite."""
-    lect, _ = lecteur(resultat(stdout=json_lecture(value=valeur)))
+    lect, _ = lecteur(outcome(stdout=json_lecture(value=value)))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non numerique" in r.detail
+    assert "non-numeric value" in r.detail
 
 
 @pytest.mark.parametrize("litteral", ["NaN", "Infinity", "-Infinity"])
 def test_value_non_finie(litteral: str) -> None:
-    charge = (
+    body = (
         '[{"command":"getTempKist","value":' + litteral + ',"raw":"x","error":""}]\n'
     ).encode()
-    lect, _ = lecteur(resultat(stdout=charge))
+    lect, _ = lecteur(outcome(stdout=body))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non finie" in r.detail
+    assert "non-finite value" in r.detail
 
 
 def test_command_non_textuel() -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(command=42)))
+    lect, _ = lecteur(outcome(stdout=json_lecture(command=42)))
     assert lect.read("getTempKist").status is TransportStatus.UNUSABLE_OUTPUT
 
 
 def test_error_non_textuel() -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(error=1)))
+    lect, _ = lecteur(outcome(stdout=json_lecture(error=1)))
     assert lect.read("getTempKist").status is TransportStatus.UNUSABLE_OUTPUT
 
 
@@ -387,20 +387,20 @@ def test_error_non_textuel() -> None:
 
 
 def test_stdout_non_decodable() -> None:
-    lect, _ = lecteur(resultat(stdout=b"\xff\xfe\x00 pas de l'utf-8"))
+    lect, _ = lecteur(outcome(stdout=b"\xff\xfe\x00 pas de l'utf-8"))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.UNUSABLE_OUTPUT
-    assert "non decodable" in r.detail
+    assert "not decodable" in r.detail
 
 
 def test_stderr_non_decodable_n_empeche_pas_le_verdict() -> None:
-    lect, _ = lecteur(resultat(stdout=json_lecture(), stderr=b"\xff\xfe"))
+    lect, _ = lecteur(outcome(stdout=json_lecture(), stderr=b"\xff\xfe"))
     assert lect.read("getTempKist").status is TransportStatus.OK
 
 
 def test_stderr_est_conserve_pour_diagnostic_sans_porter_le_verdict() -> None:
     lect, _ = lecteur(
-        resultat(stdout=json_lecture(error="ERR: something else"), stderr=b"SRV ERR: autre\n")
+        outcome(stdout=json_lecture(error="ERR: something else"), stderr=b"SRV ERR: autre\n")
     )
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.TRANSPORT_ERROR
@@ -409,7 +409,7 @@ def test_stderr_est_conserve_pour_diagnostic_sans_porter_le_verdict() -> None:
 
 def test_les_flux_ne_sont_jamais_fusionnes() -> None:
     """Un JSON valide sur stdout reste exploitable quel que soit le bruit sur stderr."""
-    lect, _ = lecteur(resultat(stdout=json_lecture(), stderr=b"[{\"command\":\"x\"}]\n"))
+    lect, _ = lecteur(outcome(stdout=json_lecture(), stderr=b"[{\"command\":\"x\"}]\n"))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.OK
     assert r.value == pytest.approx(28.0)
@@ -417,13 +417,13 @@ def test_les_flux_ne_sont_jamais_fusionnes() -> None:
 
 def test_code_retour_non_nul_avec_json_valide_reste_exploite() -> None:
     """Le code retour seul ne prouve rien : C5 l'a etabli dans les deux sens."""
-    lect, _ = lecteur(resultat(returncode=3, stdout=json_lecture()))
+    lect, _ = lecteur(outcome(returncode=3, stdout=json_lecture()))
     r = lect.read("getTempKist")
     assert r.status is TransportStatus.OK
 
 
 def test_code_retour_nul_avec_erreur_structuree_reste_une_erreur() -> None:
-    lect, _ = lecteur(resultat(returncode=0, stdout=json_lecture(error="ERR: command unknown")))
+    lect, _ = lecteur(outcome(returncode=0, stdout=json_lecture(error="ERR: command unknown")))
     assert lect.read("getTempKist").status is TransportStatus.UNKNOWN_COMMAND
 
 
@@ -462,10 +462,10 @@ def test_aucun_statut_hors_enumeration_n_est_produit() -> None:
         fixture("read_ok_json"),
         fixture("unknown_command_json"),
         fixture("daemon_unreachable"),
-        resultat(returncode=None, launch_failed=True, launch_error="OSError"),
-        resultat(returncode=None, timed_out=True),
-        resultat(stdout=b"pas du json"),
-        resultat(stdout=json_lecture(error="ERR: autre")),
+        outcome(returncode=None, launch_failed=True, launch_error="OSError"),
+        outcome(returncode=None, timed_out=True),
+        outcome(stdout=b"pas du json"),
+        outcome(stdout=json_lecture(error="ERR: autre")),
     ]
     for res in cas:
         lect, _ = lecteur(res)
